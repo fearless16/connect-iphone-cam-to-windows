@@ -11,7 +11,9 @@ tests_dir="$(dirname "$0")"
 # Invoked by another contract rather than directly.
 nested="obs_udp_relay_contract.sh"
 # Exercise archived prototypes; must NOT run in CI (windows_ci_contract.sh).
-archived="virtual_camera_source_contract.sh virtual_camera_contract_test.cpp gpu_frame_transport_contract_test.cpp"
+# gpu_frame_transport_contract_test.cpp left this list when --gpu-ring gained the
+# OBS GPU source as its consumer (debt D10).
+archived="virtual_camera_source_contract.sh virtual_camera_contract_test.cpp"
 
 fail() {
   echo "TEST REGISTRY [R-ENG-TEST]: $1" >&2

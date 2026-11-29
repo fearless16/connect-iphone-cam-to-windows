@@ -3,7 +3,8 @@
 // packet, gates on HEVC decoder-join points, and relays the still-compressed
 // stream to OBS as MPEG-TS on udp://127.0.0.1:12346, or with --obs-tcp on
 // tcp://127.0.0.1:12346 (T2.6: drops frames instead of queueing them when OBS
-// stops reading). --gpu-ring is the old D3D11 decode diagnostic.
+// stops reading). --gpu-ring decodes with D3D11VA into a shared GPU ring that
+// the OBS source in windows/obs_gpu_source/ shows without a Media Source.
 // Build: scripts/build_receiver_msys2.sh (mirrors the CI windows job).
 
 #include <cstdio>
@@ -30,6 +31,7 @@
 #include "gpu_frame_publisher.h"
 #include "hevc_access_unit.h"
 #include "hevc_sps.h"
+#include "obs_decoder_cap.h"
 #include "obs_tcp_flow.h"
 #include "relay_recovery.h"
 #include "relay_timestamp.h"
@@ -94,6 +96,170 @@ struct DecodeTelemetry {
 // decoder-join AU after a failure) and are counted apart from real failures.
 enum class RelayWriteResult { Written, GateDrop, Failed };
 
+// Finds the process on the other end of an accepted loopback connection: the
+// TCP table row whose local end is the peer's address and port. Returns 0 when
+// it is not found.
+static DWORD loopback_peer_process_id(SOCKET accepted, u_short listenPort) {
+    sockaddr_in peer{};
+    int peerSize = sizeof(peer);
+    if (getpeername(accepted, reinterpret_cast<sockaddr*>(&peer), &peerSize) != 0 ||
+        peer.sin_family != AF_INET) {
+        return 0;
+    }
+    std::vector<uint8_t> storage;
+    ULONG size = 0;
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        const DWORD status = GetExtendedTcpTable(storage.empty() ? nullptr : storage.data(), &size, FALSE,
+                                                 AF_INET, TCP_TABLE_OWNER_PID_CONNECTIONS, 0);
+        if (status == ERROR_INSUFFICIENT_BUFFER) {
+            storage.resize(size + 16 * sizeof(MIB_TCPROW_OWNER_PID));
+            size = static_cast<ULONG>(storage.size());
+            continue;
+        }
+        if (status != NO_ERROR || storage.empty()) return 0;
+        const auto* table = reinterpret_cast<const MIB_TCPTABLE_OWNER_PID*>(storage.data());
+        for (DWORD row = 0; row < table->dwNumEntries; ++row) {
+            const MIB_TCPROW_OWNER_PID& entry = table->table[row];
+            // Ports sit in network byte order in the low 16 bits.
+            if (entry.dwLocalAddr == peer.sin_addr.s_addr &&
+                static_cast<u_short>(entry.dwLocalPort) == peer.sin_port &&
+                static_cast<u_short>(entry.dwRemotePort) == htons(listenPort)) {
+                return entry.dwOwningPid;
+            }
+        }
+        return 0;
+    }
+    return 0;
+}
+
+// Only OBS gets the decoder thread cap: other clients (ffplay, VLC) are left alone.
+static bool is_obs_process(HANDLE process) {
+    wchar_t path[MAX_PATH]{};
+    DWORD length = MAX_PATH;
+    if (!QueryFullProcessImageNameW(process, 0, path, &length)) return false;
+    const wchar_t* name = std::wcsrchr(path, L'\\');
+    name = name ? name + 1 : path;
+    return _wcsicmp(name, L"obs64.exe") == 0;
+}
+
+// Narrows OBS's CPU affinity while its Media Source opens the decoder, then
+// restores it; obs_decoder_cap.h says why. Restores only the mask it set, so a
+// change made meanwhile (Task Manager) stays. Every failure leaves OBS as it
+// was; streaming never depends on this.
+class ObsDecoderThreadCapper final {
+public:
+    ObsDecoderThreadCapper() = default;
+    ObsDecoderThreadCapper(const ObsDecoderThreadCapper&) = delete;  // owns a process handle
+    ObsDecoderThreadCapper& operator=(const ObsDecoderThreadCapper&) = delete;
+    ~ObsDecoderThreadCapper() { Restore(); }
+
+    void Disable() {
+        Restore();
+        enabled_ = false;
+    }
+
+    // A client connected to the relay socket listening on `listenPort`.
+    void OnClientAccepted(SOCKET accepted, u_short listenPort) {
+        Restore();
+        if (!enabled_) return;
+        const DWORD pid = loopback_peer_process_id(accepted, listenPort);
+        if (pid == 0) return;
+        HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_INFORMATION, FALSE, pid);
+        if (!process) return;
+        if (!is_obs_process(process)) {
+            CloseHandle(process);
+            return;
+        }
+        process_ = process;
+        pid_ = pid;
+        cap_.Arm();
+    }
+
+    // Bytes reached the client. One branch unless a cap is pending.
+    void OnBytesSent() {
+        if (!cap_.Active()) return;
+        const uint64_t nowUs = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count());
+        if (cap_.OnFrameSent(nowUs)) {
+            Narrow();
+        } else if (cap_.RestoreDue(nowUs)) {
+            Restore();
+        }
+    }
+
+    // Called for every phone frame, sent or not: restores OBS on time even
+    // when OBS stops reading during the hold and no bytes reach it.
+    void OnTick() {
+        if (!cap_.Holding()) return;
+        const uint64_t nowUs = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count());
+        if (cap_.RestoreDue(nowUs)) Restore();
+    }
+
+    // The client left, a new one came, the phone session ended, or the receiver
+    // exits: give OBS its CPUs back now.
+    void Restore() {
+        if (cap_.Holding() && process_) {
+            DWORD_PTR current = 0;
+            DWORD_PTR system = 0;
+            if (!GetProcessAffinityMask(process_, &current, &system) || current != narrowed_) {
+                log_line(stdout, "INFO: OBS CPU affinity changed meanwhile; left as it is\n");
+            } else if (SetProcessAffinityMask(process_, original_)) {
+                log_line(stdout, "INFO: OBS decoder thread cap released; OBS (pid %lu) has all its CPUs again\n",
+                         static_cast<unsigned long>(pid_));
+            } else {
+                log_line(stderr, "WARN: could not restore OBS CPU affinity (error %lu)\n",
+                         static_cast<unsigned long>(GetLastError()));
+            }
+        }
+        Drop();
+    }
+
+private:
+    void Narrow() {
+        DWORD_PTR processMask = 0;
+        DWORD_PTR systemMask = 0;
+        if (!GetProcessAffinityMask(process_, &processMask, &systemMask)) {
+            Drop();
+            return;
+        }
+        const DWORD_PTR narrowed = static_cast<DWORD_PTR>(
+            NarrowAffinityMask(processMask, ObsDecoderThreadCap::kCpus));
+        if (narrowed == processMask) {
+            Drop();  // already on few enough CPUs
+            return;
+        }
+        if (!SetProcessAffinityMask(process_, narrowed)) {
+            log_line(stderr, "WARN: could not narrow OBS CPU affinity (error %lu); OBS decodes with its default threads\n",
+                     static_cast<unsigned long>(GetLastError()));
+            Drop();
+            return;
+        }
+        original_ = processMask;
+        narrowed_ = narrowed;
+        log_line(stdout, "INFO: OBS decoder thread cap: OBS (pid %lu) on %u CPUs while its decoder opens, "
+                         "for %llu s\n",
+                 static_cast<unsigned long>(pid_), ObsDecoderThreadCap::kCpus,
+                 static_cast<unsigned long long>(ObsDecoderThreadCap::kHoldUs / 1'000'000));
+    }
+
+    void Drop() {
+        cap_.Release();
+        if (process_) CloseHandle(process_);
+        process_ = nullptr;
+        pid_ = 0;
+        original_ = 0;
+        narrowed_ = 0;
+    }
+
+    bool enabled_ = true;
+    ObsDecoderThreadCap cap_{};
+    HANDLE process_ = nullptr;
+    DWORD pid_ = 0;
+    DWORD_PTR original_ = 0;
+    DWORD_PTR narrowed_ = 0;
+};
+
 // T2.6 (G6): the loopback TCP endpoint OBS connects to (--obs-tcp, Media Source
 // input tcp://127.0.0.1:12346). It binds 127.0.0.1 only (R-ENG-SEC), serves one
 // client (a new connection replaces the old one: that is OBS reconnecting), and
@@ -117,6 +283,7 @@ public:
     // Accepts a waiting OBS connection and notices a closed one. Returns true
     // when the attached client changed (connected, replaced, or gone).
     bool Poll() {
+        decoder_cap_.OnTick();
         if (listener_ == INVALID_SOCKET && !Listen()) return false;
         fd_set readable;
         FD_ZERO(&readable);
@@ -149,6 +316,7 @@ public:
                 client_ = accepted;
                 log_line(stdout, "INFO: OBS connected to tcp://127.0.0.1:%u; starting at the next HEVC keyframe\n",
                          kPort);
+                decoder_cap_.OnClientAccepted(accepted, kPort);
                 changed = true;
             }
         }
@@ -176,6 +344,7 @@ public:
                                   static_cast<int>(chunk), 0);
             if (sent > 0) {
                 queue.Consume(static_cast<size_t>(sent));
+                decoder_cap_.OnBytesSent();
                 continue;
             }
             if (sent == SOCKET_ERROR && WSAGetLastError() == WSAEWOULDBLOCK) {
@@ -197,10 +366,17 @@ public:
     }
 
     void Disconnect() {
+        decoder_cap_.Restore();
         if (client_ == INVALID_SOCKET) return;
         closesocket(client_);
         client_ = INVALID_SOCKET;
     }
+
+    // --no-obs-thread-cap: leave OBS's CPU affinity alone.
+    void DisableDecoderCap() { decoder_cap_.Disable(); }
+    // No frames are coming (the phone session ended): restore OBS now rather
+    // than at the next frame.
+    void ReleaseDecoderCap() { decoder_cap_.Restore(); }
 
 private:
     // Retried at most once a second on failure (port in use): the receiver
@@ -240,6 +416,7 @@ private:
 
     SOCKET listener_ = INVALID_SOCKET;
     SOCKET client_ = INVALID_SOCKET;
+    ObsDecoderThreadCapper decoder_cap_{};
     bool reported_listen_failure_ = false;
     std::chrono::steady_clock::time_point next_listen_attempt_{};
 };
@@ -276,6 +453,8 @@ public:
 
     // T2.6: write MPEG-TS to the OBS TCP client instead of UDP. Call before Open.
     void UseTcp() { tcp_ = true; }
+    void DisableObsDecoderCap() { tcp_endpoint_.DisableDecoderCap(); }
+    void ReleaseObsDecoderCap() { tcp_endpoint_.ReleaseDecoderCap(); }
     bool IsTcp() const { return tcp_; }
 
     bool Open(bool isRecovery) {
@@ -878,12 +1057,9 @@ static int drain_decoder(AVCodecContext *decoder, AVFrame *frame, uint64_t &deco
                 }
                 const uint64_t timestamp_us = frame->best_effort_timestamp == AV_NOPTS_VALUE
                     ? fallback_timestamp_us : static_cast<uint64_t>(frame->best_effort_timestamp);
-                const HRESULT publish_hr = publisher.Publish(frame, timestamp_us);
-                if (publish_hr == S_FALSE) {
+                // The publisher logs its own failures and size changes, once each.
+                if (publisher.Publish(frame, timestamp_us) == GpuPublishResult::RingFull) {
                     ++telemetry.gpu_backpressure_drops;
-                } else if (FAILED(publish_hr)) {
-                    log_line(stderr, "ERROR: GPU frame publish failed: 0x%08lX\n",
-                            static_cast<unsigned long>(publish_hr));
                 }
             } else {
                 ++telemetry.software_frames;
@@ -1306,12 +1482,13 @@ static void start_crash_report_fetch(const std::string& host, bool directTcp) {
 }
 
 static int run_receiver(bool obsUdpRelay, bool obsTcp, const std::string& usbNetworkHost,
-                        bool directTcp, bool wifiDiscover, bool autoWifiFallback) {
+                        bool directTcp, bool wifiDiscover, bool autoWifiFallback, bool obsDecoderCap) {
     // Keep one MPEG-TS muxer alive across phone reconnects. This preserves its
     // transport-stream continuity counters and the OBS-facing timestamp domain.
     // This helper also guarantees the relay closes while Winsock is still live.
     ObsUdpRelay relay;
     if (obsUdpRelay && obsTcp) relay.UseTcp();
+    if (!obsDecoderCap) relay.DisableObsDecoderCap();
     if (obsUdpRelay && !relay.Open(false)) {
         // Never exit on an OBS-side failure (R-ENG-ERR): keep receiving and
         // reopen the relay on the first decoder-join AU.
@@ -1345,6 +1522,7 @@ static int run_receiver(bool obsUdpRelay, bool obsTcp, const std::string& usbNet
             SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);
             start_crash_report_fetch(target, overNetwork);
             receive_session(fd, obsUdpRelay ? &relay : nullptr);
+            relay.ReleaseObsDecoderCap();
             SetThreadExecutionState(ES_CONTINUOUS);
             closesocket(fd);
             if (g_stopRequested.load()) break;
@@ -1420,6 +1598,7 @@ int main(int argc, char** argv) {
     const char* directHost = nullptr;
     bool wifiDiscover = false;
     bool usbOnly = false;
+    bool obsDecoderCap = true;
     for (int index = 1; index < argc; ++index) {
         if (std::strcmp(argv[index], "--obs-udp") == 0) {
             obsUdpRelay = true;
@@ -1434,16 +1613,18 @@ int main(int argc, char** argv) {
             wifiDiscover = true;
         } else if (std::strcmp(argv[index], "--usb-only") == 0) {
             usbOnly = true;
+        } else if (std::strcmp(argv[index], "--no-obs-thread-cap") == 0) {
+            obsDecoderCap = false;
         } else if (std::strcmp(argv[index], "--host") == 0) {
             if (index + 1 >= argc) {
-                log_line(stderr, "Usage: receiver.exe [--obs-udp|--obs-tcp|--gpu-ring] [--wifi | --host <iPhone address> | --usb-only] [iPhone USB host]\n");
+                log_line(stderr, "Usage: receiver.exe [--obs-udp|--obs-tcp|--gpu-ring] [--wifi | --host <iPhone address> | --usb-only] [--no-obs-thread-cap] [iPhone USB host]\n");
                 return 2;
             }
             directHost = argv[++index];
         } else if (!explicitHost) {
             explicitHost = argv[index];
         } else {
-            log_line(stderr, "Usage: receiver.exe [--obs-udp|--obs-tcp|--gpu-ring] [--wifi | --host <iPhone address> | --usb-only] [iPhone USB host]\n");
+            log_line(stderr, "Usage: receiver.exe [--obs-udp|--obs-tcp|--gpu-ring] [--wifi | --host <iPhone address> | --usb-only] [--no-obs-thread-cap] [iPhone USB host]\n");
             return 2;
         }
     }
@@ -1474,7 +1655,8 @@ int main(int argc, char** argv) {
                usbNetworkHost.c_str(), DEVICE_PORT,
                autoWifiFallback ? "; Wi-Fi fallback when no USB iPhone" : "");
     }
-    const int receiverStatus = run_receiver(obsUdpRelay, obsTcp, usbNetworkHost, directTcp, wifiDiscover, autoWifiFallback);
+    const int receiverStatus = run_receiver(obsUdpRelay, obsTcp, usbNetworkHost, directTcp, wifiDiscover, autoWifiFallback,
+                                              obsDecoderCap);
     WSACleanup();
     if (g_wifi.event) CloseHandle(g_wifi.event);
     // Let a waiting close-window handler return now that shutdown is complete.

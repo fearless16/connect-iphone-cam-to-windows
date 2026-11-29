@@ -134,3 +134,22 @@ grep -q 'static constexpr int64_t kTcpSendWaitUs = 4'"'"'000;' "$receiver"
 grep -q 'const int64_t waitUs = tcp_flow_.Stalled() ? 0 : kTcpSendWaitUs;' "$receiver"
 # OBS may open its input before the phone streams: listen when the relay opens.
 grep -q 'if (tcp_) tcp_endpoint_.EnsureListening();' "$receiver"
+# OBS decoder thread cap (--obs-tcp): OBS opens its decoder with one frame thread
+# per CPU (15 frames of delay on 16 CPUs). The receiver narrows only obs64.exe on
+# the other end of the relay socket, from the first frame sent, and restores the
+# mask it set on time-out, disconnect, session end and exit. Timing and the mask
+# live in the pure, runtime-tested obs_decoder_cap.h.
+grep -q '#include "obs_decoder_cap.h"' "$receiver"
+grep -q 'AF_INET, TCP_TABLE_OWNER_PID_CONNECTIONS, 0);' "$receiver"
+grep -q 'return _wcsicmp(name, L"obs64.exe") == 0;' "$receiver"
+grep -q 'OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_INFORMATION, FALSE, pid);' "$receiver"
+grep -q 'decoder_cap_.OnClientAccepted(accepted, kPort);' "$receiver"
+grep -q 'decoder_cap_.OnBytesSent();' "$receiver"
+grep -q 'NarrowAffinityMask(processMask, ObsDecoderThreadCap::kCpus)' "$receiver"
+# Restore only the mask the receiver set; a change made meanwhile stays.
+grep -q 'current != narrowed_' "$receiver"
+grep -q 'SetProcessAffinityMask(process_, original_)' "$receiver"
+grep -q '~ObsDecoderThreadCapper() { Restore(); }' "$receiver"
+awk '/void Disconnect\(\) \{/ { inside = 1 } inside && /decoder_cap_.Restore\(\);/ { ok = 1 } inside && /^    }/ { inside = 0 } END { exit !ok }' "$receiver"
+grep -q 'relay.ReleaseObsDecoderCap();' "$receiver"
+grep -q 'std::strcmp(argv\[index\], "--no-obs-thread-cap") == 0' "$receiver"

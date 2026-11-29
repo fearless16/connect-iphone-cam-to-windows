@@ -40,6 +40,22 @@ void GpuFramePublisher::Reset() noexcept {
     sequence_ = 0;
 }
 
+void GpuFramePublisher::Invalidate() noexcept {
+    if (control_) {
+        control_->magic = 0;
+        MemoryBarrier();
+    }
+    Reset();
+}
+
+GpuPublishResult GpuFramePublisher::Fail(const char* what, HRESULT hr) noexcept {
+    fprintf(stderr, "ERROR: GPU ring %s failed: 0x%08lX; the OBS GPU source shows nothing; retrying in about %u s\n",
+            what, static_cast<unsigned long>(hr), gpu_ring::PublishGate::kRetryFrames / 60);
+    Invalidate();
+    gate_.OnFailure();
+    return GpuPublishResult::Failed;
+}
+
 HRESULT GpuFramePublisher::Initialize(const AVFrame* frame, uint64_t source_timestamp_us) {
     if (!frame || frame->format != AV_PIX_FMT_D3D11 || !frame->data[0]) return E_INVALIDARG;
     auto* decoder_texture = reinterpret_cast<ID3D11Texture2D*>(frame->data[0]);
@@ -75,8 +91,11 @@ HRESULT GpuFramePublisher::Initialize(const AVFrame* frame, uint64_t source_time
     control_ = static_cast<ControlBlock*>(MapViewOfFile(mapping_, FILE_MAP_WRITE,
                                                          0, 0, sizeof(ControlBlock)));
     if (!control_) return HRESULT_FROM_WIN32(GetLastError());
-    const uint32_t previous_generation = iphone_camera::gpu_transport::valid(*control_)
-        ? control_->generation : 0;
+    // A new mapping is zero-filled. An existing one (the OBS source keeps it
+    // open) may have been invalidated by Invalidate(), which leaves the
+    // generation in place, so read it whether or not the block is valid:
+    // every re-created ring gets a new generation while the mapping lives.
+    const uint32_t previous_generation = control_->generation;
     // Invalidate first and publish magic last. A Frame Server reader then
     // observes either a complete old block, a retryable invalid block, or a
     // complete new block—never a mixed producer generation.
@@ -151,13 +170,32 @@ HRESULT GpuFramePublisher::Initialize(const AVFrame* frame, uint64_t source_time
     origin_time_100ns_ = current_time_100ns();
     MemoryBarrier();
     control_->magic = iphone_camera::gpu_transport::kMagic;
+    fprintf(stdout, "INFO: GPU ring ready for the OBS GPU source (generation %lu)\n",
+            static_cast<unsigned long>(control_->generation));
     return S_OK;
 }
 
-HRESULT GpuFramePublisher::Publish(const AVFrame* frame, uint64_t source_timestamp_us) {
+GpuPublishResult GpuFramePublisher::Publish(const AVFrame* frame, uint64_t source_timestamp_us) {
+    if (!frame || frame->format != AV_PIX_FMT_D3D11 || !frame->data[0]) return GpuPublishResult::Skipped;
+    switch (gate_.OnFrame(frame->width, frame->height, control_ != nullptr)) {
+    case gpu_ring::PublishGate::Step::TearDownAndSkip:
+        Invalidate();
+        [[fallthrough]];
+    case gpu_ring::PublishGate::Step::Skip:
+        if (gate_.ReportUnsupported()) {
+            fprintf(stderr, "WARN: --gpu-ring needs 3840x2160 (4K60, Landscape) but the phone sends %dx%d; "
+                            "the OBS GPU source shows nothing until the phone is back on 4K60 Landscape\n",
+                    frame->width, frame->height);
+        }
+        return GpuPublishResult::Skipped;
+    case gpu_ring::PublishGate::Step::Publish:
+        break;
+    }
     if (!control_) {
-        HRESULT hr = Initialize(frame, source_timestamp_us);
-        if (FAILED(hr)) return hr;
+        // A failure part way leaves control_ set with some textures missing:
+        // take everything down so the next attempt starts clean.
+        const HRESULT hr = Initialize(frame, source_timestamp_us);
+        if (FAILED(hr)) return Fail("setup", hr);
     }
     auto* decoder_texture = reinterpret_cast<ID3D11Texture2D*>(frame->data[0]);
     const uint32_t slot_index = static_cast<uint32_t>(sequence_ % iphone_camera::gpu_transport::kSlotCount);
@@ -166,12 +204,8 @@ HRESULT GpuFramePublisher::Publish(const AVFrame* frame, uint64_t source_timesta
     // samples. WAIT_TIMEOUT is a positive Win32 value, so FAILED(hr) is not a
     // valid test here; only S_OK grants ownership of the keyed mutex.
     HRESULT hr = mutexes_[slot_index]->AcquireSync(published.producer_key, 0);
-    if (hr == WAIT_TIMEOUT) return S_FALSE;
-    if (hr != S_OK) {
-        fprintf(stderr, "ERROR: GPU ring AcquireSync failed: 0x%08lX\n",
-                static_cast<unsigned long>(hr));
-        return FAILED(hr) ? hr : E_FAIL;
-    }
+    if (hr == WAIT_TIMEOUT) return GpuPublishResult::RingFull;
+    if (hr != S_OK) return Fail("AcquireSync", FAILED(hr) ? hr : E_FAIL);
     D3D11_BOX visible_box{};
     visible_box.right = static_cast<UINT>(frame->width);
     visible_box.bottom = static_cast<UINT>(frame->height);
@@ -180,11 +214,7 @@ HRESULT GpuFramePublisher::Publish(const AVFrame* frame, uint64_t source_timesta
                                     decoder_texture, static_cast<UINT>(reinterpret_cast<uintptr_t>(frame->data[1])),
                                     &visible_box);
     hr = mutexes_[slot_index]->ReleaseSync(published.consumer_key);
-    if (hr != S_OK) {
-        fprintf(stderr, "ERROR: GPU ring ReleaseSync failed: 0x%08lX\n",
-                static_cast<unsigned long>(hr));
-        return FAILED(hr) ? hr : E_FAIL;
-    }
+    if (hr != S_OK) return Fail("ReleaseSync", FAILED(hr) ? hr : E_FAIL);
 
     const uint64_t next_sequence = ++sequence_;
     FrameSlot& slot = control_->slots[slot_index];
@@ -194,5 +224,5 @@ HRESULT GpuFramePublisher::Publish(const AVFrame* frame, uint64_t source_timesta
     slot.sequence = next_sequence;
     InterlockedExchange64(reinterpret_cast<volatile LONG64*>(&control_->latest_sequence),
                           static_cast<LONG64>(next_sequence));
-    return S_OK;
+    return GpuPublishResult::Published;
 }

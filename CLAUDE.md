@@ -42,13 +42,15 @@ workflow below.
 | `ios/QualityAdvisor.swift` | Adaptive bit rate controller (pure) | Foundation | Supported |
 | `ios/CrashReportStore.swift` | Crash-report framing and one-file store (pure) | Foundation | Supported |
 | `ios/CrashReportService.swift` | MetricKit crash capture; serves the report once on port 12347 (never the video path) | `CrashReportStore`, MetricKit, Network | Supported |
-| `windows/receiver.cpp` | USB host discovery, TCP, header validation, OBS relay, crash-report fetch, `--gpu-ring` diagnostics | protocol, `relay_*.h`, `hevc_access_unit.h`, FFmpeg, usbmuxd, Winsock | Supported |
-| `windows/relay_timestamp.h`, `relay_recovery.h`, `hevc_access_unit.h`, `hevc_sps.h`, `stream_timing.h`, `wifi_discovery.h`, `crash_report.h`, `obs_tcp_flow.h` | Pure relay logic (clock, recovery gate, join-point detection, arrival timing stats, Bonjour result validation, crash-report header parsing, OBS TCP send queue and flow control) | C++ std only | Supported |
-| `windows/gpu_frame_publisher.*` | D3D11 GPU ring producer (`--gpu-ring` only) | `mf_virtual_camera/gpu_frame_transport.h` (D1) | Diagnostics |
+| `windows/receiver.cpp` | USB host discovery, TCP, header validation, OBS relay, crash-report fetch, `--gpu-ring` GPU ring producer | protocol, `relay_*.h`, `hevc_access_unit.h`, FFmpeg, usbmuxd, Winsock | Supported |
+| `windows/relay_timestamp.h`, `relay_recovery.h`, `hevc_access_unit.h`, `hevc_sps.h`, `stream_timing.h`, `wifi_discovery.h`, `crash_report.h`, `obs_tcp_flow.h`, `obs_decoder_cap.h`, `gpu_ring_reader.h`, `gpu_ring_publish_gate.h` | Pure relay logic (clock, recovery gate, join-point detection, arrival timing stats, Bonjour result validation, crash-report header parsing, OBS TCP send queue and flow control, OBS decoder thread cap timing, GPU ring slot draining and re-attach, GPU ring frame-size gate and retry) | C++ std only | Supported |
+| `windows/gpu_frame_publisher.*` | D3D11 GPU ring producer (`--gpu-ring` only) | `gpu_ring_publish_gate.h`, `mf_virtual_camera/gpu_frame_transport.h` (D1) | Supported (read by the OBS GPU source) |
+| `windows/obs_gpu_source/` | OBS source plugin "iPhone 4K60 (GPU)": shows the newest `--gpu-ring` frame straight from the GPU, no Media Source | libobs (pinned headers, `libobs_imports.def`), D3D11, `gpu_ring_reader.h`, `gpu_frame_transport.h` (D1) | Supported (optional, lowest latency) |
+| `scripts/windows/` | Apple USB watchdog: keeps Apple's USB service running and replugs a lost iPhone in software | PowerShell, Apple Devices | Supported (PC setup helper) |
 | `windows/virtual_camera.cpp`, `directshow_compat*.h`, `frame_store.h`, `iphonecamera.def`, `windows/mf_virtual_camera/` | DirectShow / Media Foundation virtual camera | — | **Archived: do not build or extend** |
 | `third_party/VCamSample/` | Vendored reference sample | — | **Never edit** |
 | `tests/` | `*_test.{cpp,swift}` runtime tests; `*_contract.sh` source contracts | product sources | — |
-| `.github/workflows/build.yml` | CI: unsigned IPA (macOS) + `receiver.exe` (MSYS2) | — | Authoritative build |
+| `.github/workflows/build.yml` | CI: unsigned IPA (macOS) + `receiver.exe` and the OBS GPU source plugin (MSYS2) | — | Authoritative build |
 
 Dependencies point down the "May depend on" column and never back up. These
 boundaries are machine-checked (`tests/architecture_boundary_contract.sh`).
@@ -64,6 +66,7 @@ Rules and IDs are in [`docs/ENGINEERING_RULES.md`](docs/ENGINEERING_RULES.md).
 | iOS transport, queueing, or connection lifecycle | `ios/StreamSender.swift` |
 | Visible status or controls on the phone | `ios/CameraViewController.swift`, via `CameraStreamer` callbacks |
 | Receiver I/O, relay, or CLI | `windows/receiver.cpp`. Extract pure parts into `windows/*.h` |
+| OBS GPU source behavior | `windows/obs_gpu_source/`. Pure ring rules go in `windows/gpu_ring_reader.h` |
 | A new test | `tests/`, wired into **both** `build.yml` and `scripts/check.sh` |
 
 ## Commands

@@ -34,6 +34,33 @@ over local UDP to an OBS Media Source.
 Only if that fails does it fall back to the iPhone **Personal Hotspot** USB network.
 So install Apple Devices and keep Personal Hotspot as a backup, not the first choice.
 
+**Keep Apple's USB service healthy (once per PC).** Apple starts its USB service
+only at logon or when the Apple Devices window opens, and the service can lose
+a plugged-in iPhone. Run once from an elevated PowerShell:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\windows\install_apple_usb_watchdog.ps1
+```
+
+The hidden logon task restarts the service when it is missing. When the
+service loses a still-plugged-in iPhone for 3 seconds, it replugs the phone in
+software by power-cycling its USB port, so the stream is back in about 5
+seconds. It shows a notification when only unlocking or replugging the phone
+can help. The installer copies the watchdog to
+`C:\Program Files\iPhoneCameraStream`, where only administrators can change it,
+because the task runs elevated. Rerun the installer after you update the repo.
+Check it with `apple_usb_watchdog.ps1 -Status`; the log is
+`%LOCALAPPDATA%\iPhoneCameraStream\apple-usb-watchdog.log`.
+
+**If the log shows repeated drops, change the port before the cable.** Both
+`-Status` and every connect line in the log name the USB controller the iPhone
+is on. On AMD boards (B650, X670 and similar), the chipset controller (PCI
+`1022:43xx`) is known for USB dropouts. Plug the phone into a port on a CPU
+controller instead: try the port your keyboard or webcam uses, and check that
+the log line says `AMD CPU`. If the log says Windows cannot read the iPhone
+(Device Descriptor Request Failed), no software step helps. Unplug the phone,
+clean its Lightning socket, and use another port.
+
 ### Option 1 (recommended): build exactly like CI with MSYS2
 
 1. Install MSYS2 from msys2.org and open the **MSYS2 UCRT64** shell.
@@ -75,6 +102,9 @@ So install Apple Devices and keep Personal Hotspot as a backup, not the first ch
    Personal Hotspot → Allow Others to Join** as the fallback. Apple Devices
    provides the Windows USB-network driver for it. This is still USB (not Wi-Fi).
 8. In OBS, follow [OBS-SETUP.md](../OBS-SETUP.md) to add the Media Source.
+   For the lowest delay (about 115 ms instead of about 200 ms at 4K60), use the
+   optional **iPhone 4K60 (GPU)** source with `receiver.exe --gpu-ring`
+   instead; the last section of OBS-SETUP.md has the steps.
 9. Start the receiver:
    ```
    cd windows\build\Release
@@ -150,6 +180,8 @@ may not deliver one at all if analytics sharing is off in iPhone Settings.
 | iOS asks "Allow accessory to connect?" | Allow it. |
 | Find the phone on Wi-Fi without typing its address | Plain `receiver.exe` falls back to Wi-Fi when no USB iPhone answers; `receiver.exe --wifi` uses Wi-Fi only. Wi-Fi mode must be on in the app. `--host` wins if both are given. |
 | Never try Wi-Fi | Run `receiver.exe --usb-only`. |
+| iPhone 4K60 (GPU) source stays black | Run `receiver.exe --gpu-ring` (not plain `receiver.exe`) and set the phone to 4K60 Landscape (any other size or Portrait leaves it black; the receiver prints one `WARN: --gpu-ring needs 3840x2160` line). The OBS log line starting `[iphone-gpu-source]` says why it cannot attach. |
+| Stop the receiver from limiting OBS's CPUs while OBS opens its decoder (TCP only, see OBS-SETUP.md) | Run `receiver.exe --obs-tcp --no-obs-thread-cap`. |
 | Connect to a specific phone address (Wi-Fi or tests) | Run `receiver.exe --host <ip>`. It connects straight to `<ip>:12345` and skips usbmux. |
 | Receiver needs a different iPhone USB address | Run `receiver.exe <iPhone-USB-gateway>` or set `IPHONE_CAMERA_HOST`; normally it auto-detects it. |
 | Several iPhones/iPads plugged in, receiver picks the wrong one | The receiver lists every USB device's `udid` once. Set `IPHONE_CAMERA_UDID=<udid>` before starting it. |

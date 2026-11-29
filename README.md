@@ -13,11 +13,11 @@ they are not built, registered, or supported.
 ## Repo layout
 ```
 ios/        Swift app — capture + HEVC encode + TCP over USB network
-windows/    C++ receiver + OBS UDP relay; legacy prototype is source-only
+windows/    C++ receiver + OBS UDP relay, optional OBS GPU source plugin; legacy prototype is source-only
 shared/     StreamHeader.swift (mirrors the C protocol)
 protocol/   stream_protocol.h (single source of truth for the wire format)
 docs/       architecture.md, QUICKSTART.md, ENGINEERING_RULES.md
-scripts/    build helpers; check.sh runs every local quality gate
+scripts/    build helpers, Apple USB watchdog; check.sh runs every local quality gate
 tests/      runtime tests and source contracts (all wired into CI)
 ```
 
