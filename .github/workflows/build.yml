@@ -235,6 +235,11 @@ jobs:
             "${{ github.workspace }}/tests/gpu_ring_reader_test.cpp" \
             -o gpu_ring_reader_test.exe
           ./gpu_ring_reader_test.exe
+          g++ -std=c++20 -O2 \
+            -I"${{ github.workspace }}/windows" \
+            "${{ github.workspace }}/tests/gpu_ring_publish_gate_test.cpp" \
+            -o gpu_ring_publish_gate_test.exe
+          ./gpu_ring_publish_gate_test.exe
           # --gpu-ring writes this control-block layout and the OBS GPU source reads it.
           g++ -std=c++20 -O2 \
             -I"${{ github.workspace }}/windows" \

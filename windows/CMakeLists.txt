@@ -42,6 +42,10 @@ if(BUILD_TESTING)
     target_include_directories(gpu_ring_reader_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     add_test(NAME gpu_ring_reader_test COMMAND gpu_ring_reader_test)
 
+    add_executable(gpu_ring_publish_gate_test ../tests/gpu_ring_publish_gate_test.cpp)
+    target_include_directories(gpu_ring_publish_gate_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    add_test(NAME gpu_ring_publish_gate_test COMMAND gpu_ring_publish_gate_test)
+
     add_executable(gpu_frame_transport_contract_test ../tests/gpu_frame_transport_contract_test.cpp)
     add_test(NAME gpu_frame_transport_contract_test COMMAND gpu_frame_transport_contract_test)
 

@@ -97,6 +97,7 @@ cpp_test tests/crash_report_test.cpp windows
 cpp_test tests/obs_tcp_flow_test.cpp windows
 cpp_test tests/obs_decoder_cap_test.cpp windows
 cpp_test tests/gpu_ring_reader_test.cpp windows
+cpp_test tests/gpu_ring_publish_gate_test.cpp windows
 # The GPU ring control block includes <windows.h>.
 case "$(uname -s)" in
   MINGW*|MSYS*|CYGWIN*) cpp_test tests/gpu_frame_transport_contract_test.cpp windows ;;

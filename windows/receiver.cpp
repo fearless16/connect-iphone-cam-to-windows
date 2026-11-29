@@ -1047,12 +1047,9 @@ static int drain_decoder(AVCodecContext *decoder, AVFrame *frame, uint64_t &deco
                 }
                 const uint64_t timestamp_us = frame->best_effort_timestamp == AV_NOPTS_VALUE
                     ? fallback_timestamp_us : static_cast<uint64_t>(frame->best_effort_timestamp);
-                const HRESULT publish_hr = publisher.Publish(frame, timestamp_us);
-                if (publish_hr == S_FALSE) {
+                // The publisher logs its own failures and size changes, once each.
+                if (publisher.Publish(frame, timestamp_us) == GpuPublishResult::RingFull) {
                     ++telemetry.gpu_backpressure_drops;
-                } else if (FAILED(publish_hr)) {
-                    log_line(stderr, "ERROR: GPU frame publish failed: 0x%08lX\n",
-                            static_cast<unsigned long>(publish_hr));
                 }
             } else {
                 ++telemetry.software_frames;

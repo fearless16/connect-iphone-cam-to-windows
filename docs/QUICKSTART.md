@@ -46,7 +46,10 @@ The hidden logon task restarts the service when it is missing. When the
 service loses a still-plugged-in iPhone for 3 seconds, it replugs the phone in
 software by power-cycling its USB port, so the stream is back in about 5
 seconds. It shows a notification when only unlocking or replugging the phone
-can help. Check it with `apple_usb_watchdog.ps1 -Status`; the log is
+can help. The installer copies the watchdog to
+`C:\Program Files\iPhoneCameraStream`, where only administrators can change it,
+because the task runs elevated. Rerun the installer after you update the repo.
+Check it with `apple_usb_watchdog.ps1 -Status`; the log is
 `%LOCALAPPDATA%\iPhoneCameraStream\apple-usb-watchdog.log`.
 
 **If the log shows repeated drops, change the port before the cable.** Both
@@ -177,7 +180,7 @@ may not deliver one at all if analytics sharing is off in iPhone Settings.
 | iOS asks "Allow accessory to connect?" | Allow it. |
 | Find the phone on Wi-Fi without typing its address | Plain `receiver.exe` falls back to Wi-Fi when no USB iPhone answers; `receiver.exe --wifi` uses Wi-Fi only. Wi-Fi mode must be on in the app. `--host` wins if both are given. |
 | Never try Wi-Fi | Run `receiver.exe --usb-only`. |
-| iPhone 4K60 (GPU) source stays black | Run `receiver.exe --gpu-ring` (not plain `receiver.exe`) and set the phone to 4K60. The OBS log line starting `[iphone-gpu-source]` says why it cannot attach. |
+| iPhone 4K60 (GPU) source stays black | Run `receiver.exe --gpu-ring` (not plain `receiver.exe`) and set the phone to 4K60 Landscape (any other size or Portrait leaves it black; the receiver prints one `WARN: --gpu-ring needs 3840x2160` line). The OBS log line starting `[iphone-gpu-source]` says why it cannot attach. |
 | Stop the receiver from limiting OBS's CPUs while OBS opens its decoder (TCP only, see OBS-SETUP.md) | Run `receiver.exe --obs-tcp --no-obs-thread-cap`. |
 | Connect to a specific phone address (Wi-Fi or tests) | Run `receiver.exe --host <ip>`. It connects straight to `<ip>:12345` and skips usbmux. |
 | Receiver needs a different iPhone USB address | Run `receiver.exe <iPhone-USB-gateway>` or set `IPHONE_CAMERA_HOST`; normally it auto-detects it. |
