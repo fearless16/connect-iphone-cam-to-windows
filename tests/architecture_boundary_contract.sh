@@ -63,7 +63,7 @@ only_imports R-ARCH-4 ios/QualityAdvisor.swift Foundation
 only_imports R-ARCH-4 ios/CrashReportStore.swift Foundation
 # T6.1: the crash-report service owns MetricKit and its own side-channel listener.
 only_imports R-ARCH-3 ios/CrashReportService.swift Foundation MetricKit Network
-for header in windows/relay_timestamp.h windows/relay_recovery.h windows/hevc_access_unit.h windows/hevc_sps.h windows/stream_timing.h windows/wifi_discovery.h windows/crash_report.h windows/obs_tcp_flow.h; do
+for header in windows/relay_timestamp.h windows/relay_recovery.h windows/hevc_access_unit.h windows/hevc_sps.h windows/stream_timing.h windows/wifi_discovery.h windows/crash_report.h windows/obs_tcp_flow.h windows/obs_decoder_cap.h windows/gpu_ring_reader.h; do
   for inc in $(includes "$header"); do
     case "$inc" in
       \<*.h\>|\"*) fail R-ARCH-4 "$header includes $inc; portable relay logic may include only C++ standard headers" ;;
@@ -85,6 +85,24 @@ for source in windows/receiver.cpp windows/gpu_frame_publisher.cpp windows/gpu_f
         fail R-ARCH-5 "$source includes $inc; only mf_virtual_camera/gpu_frame_transport.h is allowed" ;;
     esac
   done
+done
+# The OBS GPU source (windows/obs_gpu_source/) only reads the receiver's GPU
+# ring: from this repo it may include the pure ring rules and the D1 layout
+# header, and it never decodes, opens usbmux, or links receiver code.
+for source in windows/obs_gpu_source/*.cpp; do
+  for inc in $(includes "$source"); do
+    case "$inc" in
+      \"../gpu_ring_reader.h\"|\"../mf_virtual_camera/gpu_frame_transport.h\") ;;
+      \"*) fail R-ARCH-5 "$source includes $inc; the OBS GPU source may include only ../gpu_ring_reader.h and ../mf_virtual_camera/gpu_frame_transport.h from this repo" ;;
+      \<libav*|\<usbmuxd*|\<winsock*|\<ws2*)
+        fail R-ARCH-5 "$source includes $inc; the OBS GPU source reads the ring only" ;;
+    esac
+  done
+done
+for source in windows/receiver.cpp windows/gpu_frame_publisher.cpp windows/gpu_frame_publisher.h; do
+  if includes "$source" | grep -Eq 'obs-module|obs_gpu_source|graphics/graphics.h'; then
+    fail R-ARCH-5 "$source includes OBS plugin code; receiver.exe never depends on libobs"
+  fi
 done
 
 # R-ARCH-6: archived prototypes are not built by default or in CI.

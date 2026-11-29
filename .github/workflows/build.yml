@@ -226,6 +226,22 @@ jobs:
             -o obs_tcp_flow_test.exe
           ./obs_tcp_flow_test.exe
           g++ -std=c++20 -O2 \
+            -I"${{ github.workspace }}/windows" \
+            "${{ github.workspace }}/tests/obs_decoder_cap_test.cpp" \
+            -o obs_decoder_cap_test.exe
+          ./obs_decoder_cap_test.exe
+          g++ -std=c++20 -O2 \
+            -I"${{ github.workspace }}/windows" \
+            "${{ github.workspace }}/tests/gpu_ring_reader_test.cpp" \
+            -o gpu_ring_reader_test.exe
+          ./gpu_ring_reader_test.exe
+          # --gpu-ring writes this control-block layout and the OBS GPU source reads it.
+          g++ -std=c++20 -O2 \
+            -I"${{ github.workspace }}/windows" \
+            "${{ github.workspace }}/tests/gpu_frame_transport_contract_test.cpp" \
+            -o gpu_frame_transport_contract_test.exe
+          ./gpu_frame_transport_contract_test.exe
+          g++ -std=c++20 -O2 \
             -I"${{ github.workspace }}/protocol" \
             "${{ github.workspace }}/windows/receiver.cpp" \
             "${{ github.workspace }}/windows/gpu_frame_publisher.cpp" \
@@ -252,3 +268,15 @@ jobs:
         with:
           name: windows-binaries
           path: windows-binaries/
+
+      # Optional OBS source "iPhone 4K60 (GPU)" that reads receiver.exe --gpu-ring.
+      # The script pins the libobs headers and fails if the DLL needs an MSYS2 runtime DLL.
+      - name: Build OBS GPU source plugin
+        run: |
+          cd "${{ github.workspace }}"
+          sh scripts/build_obs_gpu_source_msys2.sh
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: obs-gpu-source
+          path: build/obs-plugin/

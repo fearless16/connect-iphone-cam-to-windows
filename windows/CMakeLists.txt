@@ -34,6 +34,17 @@ if(BUILD_TESTING)
     target_include_directories(obs_tcp_flow_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     add_test(NAME obs_tcp_flow_test COMMAND obs_tcp_flow_test)
 
+    add_executable(obs_decoder_cap_test ../tests/obs_decoder_cap_test.cpp)
+    target_include_directories(obs_decoder_cap_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    add_test(NAME obs_decoder_cap_test COMMAND obs_decoder_cap_test)
+
+    add_executable(gpu_ring_reader_test ../tests/gpu_ring_reader_test.cpp)
+    target_include_directories(gpu_ring_reader_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    add_test(NAME gpu_ring_reader_test COMMAND gpu_ring_reader_test)
+
+    add_executable(gpu_frame_transport_contract_test ../tests/gpu_frame_transport_contract_test.cpp)
+    add_test(NAME gpu_frame_transport_contract_test COMMAND gpu_frame_transport_contract_test)
+
     add_executable(hevc_access_unit_test ../tests/hevc_access_unit_test.cpp)
     target_include_directories(hevc_access_unit_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     add_test(NAME hevc_access_unit_test COMMAND hevc_access_unit_test)

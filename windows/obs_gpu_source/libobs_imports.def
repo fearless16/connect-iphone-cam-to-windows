@@ -1,0 +1,25 @@
+; The libobs functions iphone_gpu_source.cpp calls. dlltool turns this into an
+; import library, so the plugin links without an OBS install or obs.lib.
+; Add a line here when the plugin starts calling a new libobs function.
+LIBRARY obs.dll
+EXPORTS
+bfree
+blog
+gs_draw_sprite
+gs_effect_create
+gs_effect_destroy
+gs_effect_get_param_by_name
+gs_effect_loop
+gs_effect_set_texture
+gs_effect_set_val
+gs_effect_set_vec4
+gs_get_device_obj
+gs_get_device_type
+gs_nv12_available
+gs_texture_create_nv12
+gs_texture_destroy
+gs_texture_get_obj
+obs_enter_graphics
+obs_leave_graphics
+obs_register_source_s
+video_format_get_parameters_for_format

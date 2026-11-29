@@ -63,6 +63,21 @@ g++ -std=c++20 -O2 \
   -o build/obs_tcp_flow_test.exe
 ./build/obs_tcp_flow_test.exe
 g++ -std=c++20 -O2 \
+  -I"$root/windows" \
+  "$root/tests/obs_decoder_cap_test.cpp" \
+  -o build/obs_decoder_cap_test.exe
+./build/obs_decoder_cap_test.exe
+g++ -std=c++20 -O2 \
+  -I"$root/windows" \
+  "$root/tests/gpu_ring_reader_test.cpp" \
+  -o build/gpu_ring_reader_test.exe
+./build/gpu_ring_reader_test.exe
+g++ -std=c++20 -O2 \
+  -I"$root/windows" \
+  "$root/tests/gpu_frame_transport_contract_test.cpp" \
+  -o build/gpu_frame_transport_contract_test.exe
+./build/gpu_frame_transport_contract_test.exe
+g++ -std=c++20 -O2 \
   -I"$root/protocol" \
   "$root/windows/receiver.cpp" \
   "$root/windows/gpu_frame_publisher.cpp" \

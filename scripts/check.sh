@@ -95,6 +95,13 @@ cpp_test tests/stream_timing_test.cpp windows
 cpp_test tests/wifi_discovery_test.cpp windows
 cpp_test tests/crash_report_test.cpp windows
 cpp_test tests/obs_tcp_flow_test.cpp windows
+cpp_test tests/obs_decoder_cap_test.cpp windows
+cpp_test tests/gpu_ring_reader_test.cpp windows
+# The GPU ring control block includes <windows.h>.
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*) cpp_test tests/gpu_frame_transport_contract_test.cpp windows ;;
+  *) skip "tests/gpu_frame_transport_contract_test.cpp" "needs <windows.h> (CI windows job runs it)" ;;
+esac
 
 echo "== Swift runtime tests"
 swift_test() { # TEST_SOURCE PRODUCT_SOURCE [extra swiftc flags...]
