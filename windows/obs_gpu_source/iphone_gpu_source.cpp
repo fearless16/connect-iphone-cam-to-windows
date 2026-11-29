@@ -128,10 +128,13 @@ struct GpuSource {
     uint64_t producer_keys[transport::kSlotCount]{};
     uint64_t consumer_keys[transport::kSlotCount]{};
     bool attached = false;
-    uint64_t last_taken = 0;
+    uint64_t taken[transport::kSlotCount]{};  // per slot: sequence last handed back
+    uint64_t last_shown = 0;
     bool have_frame = false;
     uint32_t retry_countdown = 0;
-    gpu_ring::ProducerSession refused{};  // last session we logged a refusal for
+    uint32_t attach_backoff = 0;
+    gpu_ring::ProducerSession refused{};          // last session we logged a refusal for
+    gpu_ring::ProducerSession refused_for_good{};  // a session that can never work here
 
     // Counters reported when a session ends (never per frame).
     uint64_t shown = 0;
@@ -146,7 +149,8 @@ void DropSlots(GpuSource& s) {
     }
     s.attached = false;
     s.have_frame = false;
-    s.last_taken = 0;
+    for (uint64_t& sequence : s.taken) sequence = 0;
+    s.last_shown = 0;
     s.session = {};
 }
 
@@ -194,14 +198,21 @@ bool SameAdapter(GpuSource& s, const transport::ControlBlock& block) {
         desc.AdapterLuid.HighPart == block.adapter.high_part;
 }
 
+enum class Refusal { Retry, ForGood };
+
+// Logs once per producer session. Refusal::ForGood is for reasons that cannot
+// change while this session lasts (another GPU, wrong texture format); every
+// other failure may pass (the receiver rebuilding its ring, a brief D3D error),
+// so the caller retries it.
 void RefuseOnce(GpuSource& s, const gpu_ring::ProducerSession& published, const char* why,
-                long code) {
+                long code, Refusal kind = Refusal::Retry) {
+    if (kind == Refusal::ForGood) s.refused_for_good = published;
     if (gpu_ring::SameSession(s.refused, published)) return;
     s.refused = published;
     blog(LOG_WARNING, "[iphone-gpu-source] cannot use receiver ring (pid %lu, generation %lu): %s "
-                      "(0x%08lX)",
+                      "(0x%08lX)%s",
          static_cast<unsigned long>(published.pid), static_cast<unsigned long>(published.generation),
-         why, static_cast<unsigned long>(code));
+         why, static_cast<unsigned long>(code), kind == Refusal::Retry ? "; retrying" : "");
 }
 
 // Opens the producer's four textures on OBS's device. Leaves s detached on any
@@ -211,12 +222,19 @@ void Attach(GpuSource& s, const gpu_ring::ProducerSession& published) {
     if (s.producer) CloseHandle(s.producer);
     s.producer = OpenProcess(PROCESS_DUP_HANDLE | SYNCHRONIZE, FALSE, published.pid);
     if (!s.producer) {
-        RefuseOnce(s, published, "OpenProcess failed", static_cast<long>(GetLastError()));
+        const DWORD error = GetLastError();
+        RefuseOnce(s, published,
+                   error == ERROR_ACCESS_DENIED
+                       ? "OpenProcess denied: is receiver.exe running as administrator and OBS "
+                         "not? Run both the same way"
+                       : "OpenProcess failed",
+                   static_cast<long>(error));
         return;
     }
     const transport::ControlBlock& block = *s.control;
     if (!SameAdapter(s, block)) {
-        RefuseOnce(s, published, "OBS renders on a different GPU than the receiver decodes on", 0);
+        RefuseOnce(s, published, "OBS renders on a different GPU than the receiver decodes on", 0,
+                   Refusal::ForGood);
         return;
     }
     for (uint32_t i = 0; i < transport::kSlotCount; ++i) {
@@ -241,13 +259,13 @@ void Attach(GpuSource& s, const gpu_ring::ProducerSession& published) {
         s.slots[i]->GetDesc(&desc);
         if (desc.Width != kWidth || desc.Height != kHeight || desc.Format != DXGI_FORMAT_NV12 ||
             desc.MipLevels != 1 || desc.ArraySize != 1) {
-            RefuseOnce(s, published, "ring texture is not 3840x2160 NV12", 0);
+            RefuseOnce(s, published, "ring texture is not 3840x2160 NV12", 0, Refusal::ForGood);
             DropSlots(s);
             return;
         }
         hr = s.slots[i].As(&s.mutexes[i]);
         if (FAILED(hr)) {
-            RefuseOnce(s, published, "ring texture has no keyed mutex", hr);
+            RefuseOnce(s, published, "ring texture has no keyed mutex", hr, Refusal::ForGood);
             DropSlots(s);
             return;
         }
@@ -264,6 +282,13 @@ void Attach(GpuSource& s, const gpu_ring::ProducerSession& published) {
     s.session = published;
     s.attached = true;
     s.refused = {};
+    // Frames already in the ring may be from long before OBS attached: hand
+    // them back unshown and start with the next one the receiver publishes.
+    uint64_t sequences[transport::kSlotCount];
+    for (uint32_t i = 0; i < transport::kSlotCount; ++i) {
+        sequences[i] = *reinterpret_cast<const volatile uint64_t*>(&block.slots[i].sequence);
+    }
+    s.last_shown = gpu_ring::NewestSequence(sequences, transport::kSlotCount);
     blog(LOG_INFO, "[iphone-gpu-source] attached to receiver ring (pid %lu, generation %lu)",
          static_cast<unsigned long>(published.pid), static_cast<unsigned long>(published.generation));
 }
@@ -295,9 +320,17 @@ void Update(GpuSource& s) {
     MemoryBarrier();
     const gpu_ring::ProducerSession published{block.producer_pid, block.generation};
     if (!s.attached || !gpu_ring::SameSession(s.session, published)) {
-        if (gpu_ring::SameSession(s.refused, published)) return;
+        if (gpu_ring::SameSession(s.refused_for_good, published)) return;
+        // Retry a failed attach about twice a second, not every OBS frame.
+        if (s.attach_backoff > 0) {
+            --s.attach_backoff;
+            return;
+        }
         Attach(s, published);
-        if (!s.attached) return;
+        if (!s.attached) {
+            s.attach_backoff = kAttachRetryTicks;
+            return;
+        }
     }
 
     uint64_t sequences[transport::kSlotCount];
@@ -305,29 +338,29 @@ void Update(GpuSource& s) {
         sequences[i] = *reinterpret_cast<const volatile uint64_t*>(&block.slots[i].sequence);
     }
     MemoryBarrier();
-    const gpu_ring::DrainPlan plan = gpu_ring::PlanDrain(sequences, transport::kSlotCount, s.last_taken);
-    if (plan.newest_slot < 0) return;
+    const gpu_ring::DrainPlan plan = gpu_ring::PlanDrain(sequences, s.taken, transport::kSlotCount,
+                                                         s.last_shown);
+    if (plan.ready_mask == 0) return;
 
-    uint64_t newest_taken = s.last_taken;
     for (uint32_t i = 0; i < transport::kSlotCount; ++i) {
         if ((plan.ready_mask & (1u << i)) == 0) continue;
         // Timeout 0: never stall OBS's render thread on the receiver.
         const HRESULT hr = s.mutexes[i]->AcquireSync(s.consumer_keys[i], 0);
         if (hr != S_OK) {
-            ++s.acquire_misses;
+            ++s.acquire_misses;  // still ready: retried next OBS frame
             continue;
         }
         if (static_cast<int>(i) == plan.newest_slot) {
             s.context->CopyResource(s.target, s.slots[i].Get());
             s.have_frame = true;
+            s.last_shown = sequences[i];
             ++s.shown;
         } else {
             ++s.passed_over;
         }
         s.mutexes[i]->ReleaseSync(s.producer_keys[i]);
-        if (sequences[i] > newest_taken) newest_taken = sequences[i];
+        s.taken[i] = sequences[i];
     }
-    s.last_taken = newest_taken;
 }
 
 const char* GetName(void*) { return "iPhone 4K60 (GPU)"; }

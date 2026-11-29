@@ -45,6 +45,19 @@ decode on the selected GPU. It does not use the Windows Camera Frame Server,
 4. Set the OBS canvas/output to 3840x2160 at 60 FPS when the final stream or
    recording is intended to remain 4K60.
 
+The receiver reports `mode=OBS_UDP_HEVC`; OBS must show the Media Source as
+active. If the iPhone stream disconnects, the receiver reconnects and starts a
+new MPEG-TS program with a fresh HEVC IDR. OBS then continues from the next
+random-access frame.
+
+If the delay has grown on UDP, don't use right-click → **Restart**. It keeps the
+same socket and plays the queued backlog. Restarting `receiver.exe` doesn't
+help either, because OBS keeps its UDP socket open. Instead, open the source's
+**Properties** and click **OK**. For a network input, OBS then closes and
+reopens it with an empty buffer. Latency
+measurement, microphone sync, and how to read the on-screen and console
+numbers are in [docs/LATENCY.md](docs/LATENCY.md).
+
 ## TCP relay (`--obs-tcp`, in testing)
 
 Over UDP the receiver can't see what OBS has queued. Over TCP it can. When
@@ -96,18 +109,11 @@ with 16 decoder threads and 0.24 s with 1. Other clients, such as ffplay or
 VLC, are never touched. To turn the cap off, run
 `receiver.exe --obs-tcp --no-obs-thread-cap`.
 
-The receiver reports `mode=OBS_UDP_HEVC`; OBS must show the Media Source as
-active. If the iPhone stream disconnects, the receiver reconnects and starts a
-new MPEG-TS program with a fresh HEVC IDR. OBS then continues from the next
-random-access frame.
-
-If the delay has grown on UDP, don't use right-click → **Restart**. It keeps the
-same socket and plays the queued backlog. Restarting `receiver.exe` doesn't
-help either, because OBS keeps its UDP socket open. Instead, open the source's
-**Properties** and click **OK**. For a network input, OBS then closes and
-reopens it with an empty buffer. Latency
-measurement, microphone sync, and how to read the on-screen and console
-numbers are in [docs/LATENCY.md](docs/LATENCY.md).
+The cap applies again every time the Media Source reconnects, including while
+you are live or recording. For those 3 s OBS has only 2 CPUs, so if OBS
+encodes on the CPU (x264), the stream or recording can drop frames then. With
+a GPU encoder (NVENC, AMF, QuickSync) this rarely matters. If it does, use
+`--no-obs-thread-cap`, or avoid reopening the source while live.
 
 ## Lowest latency: the iPhone 4K60 (GPU) source (optional)
 
@@ -134,11 +140,16 @@ Requirements:
 - The phone must send **4K60** (3840x2160). The source accepts nothing else.
 - OBS must render with **Direct3D 11** (the Windows default) on the **same
   GPU** the receiver decodes on.
+- Run OBS and `receiver.exe` the same way: both normally, or both as
+  administrator. If only the receiver runs as administrator, OBS cannot open
+  it and the source stays black; the OBS log then says `OpenProcess denied`.
 
 The OBS log (Help → Log Files) shows `[iphone-gpu-source] attached to
 receiver ring` when it works, and `receiver session ended` with the number of
 frames shown when the receiver stops. When the source cannot use the ring, the
 log says why once, for example `OBS renders on a different GPU than the
-receiver decodes on` or `ring texture is not 3840x2160 NV12`. On the receiver
+receiver decodes on` or `ring texture is not 3840x2160 NV12`. A failure that
+can pass, such as the receiver rebuilding its ring, ends with `; retrying`,
+and the source tries again about twice a second. On the receiver
 side, the console reports `mode=GPU_RING`, and `ringDrop` counts the frames it
 had to skip because OBS still held every slot.

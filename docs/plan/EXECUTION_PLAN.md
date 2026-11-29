@@ -210,7 +210,7 @@ while it is `PENDING`.
 | G6 | Relay to OBS over loopback TCP instead of UDP (lossless, joins OBS at an IDR) | Decide after DC-2/T0.6 data. Biggest change in the plan | T2.6 | APPROVED 2026-11-28 (owner: "Yes, build it"; opt-in `--obs-tcp`, UDP stays default until DC validation) |
 | G7 | Wi-Fi exposure model. **A:** opt-in switch, off by default; when off, the phone refuses Wi-Fi and cellular connections; no authentication. **B:** A plus a pairing PIN (needs a protocol change, D3) | **A** now; B later if ever needed | T3.1, T3.3 | APPROVED (2026-11-26, option A) |
 | G8 | Wi-Fi bitrate 25 Mbps (USB stays 40 Mbps) | Superseded by G8′ ([STREAMER_FEATURES_PLAN.md](STREAMER_FEATURES_PLAN.md) section 4) | T3.2 | SUPERSEDED |
-| G9 | Retire `--gpu-ring` diagnostics (removes the D3D11 decode path, D1, and D10) | Approve (optional cleanup) | T4.1 | PENDING |
+| G9 | Retire `--gpu-ring` diagnostics (removes the D3D11 decode path, D1, and D10) | Superseded: `--gpu-ring` now feeds the supported OBS GPU source (owner: "Yes, build plugin") | T4.1 | SUPERSEDED |
 | G8′ | Per-preset bitrates for 720p60 / 1080p60 / 2160p60, USB and Wi-Fi (table in STREAMER_FEATURES_PLAN.md §4) | Approve | T5.4 | APPROVED (2026-11-26) |
 | G10 | 1440p60 preset scaled from 4K | Reject for now | — | PENDING |
 | G11 | Cinematic as an explicit **30 fps** exception (Apple limit: 1080p/4K at 30 fps) | Owner approved (iPhone 14 Pro) | T5.9 | APPROVED (2026-11-25) |
@@ -1222,6 +1222,9 @@ evaluate:
 
 ### T4.1 Retire `--gpu-ring` · `chore/retire-gpu-ring` · S · Gate G9 · OPTIONAL
 
+**SKIPPED (2026-11-29).** `--gpu-ring` is no longer a diagnostic: it feeds the
+supported OBS GPU source plugin. Do not remove it. The text below is kept for history.
+
 Remove from the product: the decoder path (`init_decoder`, `drain_decoder`,
 `select_d3d11_format`, `DecodeTelemetry`), `--gpu-ring`, and the
 `gpu_frame_publisher.*` build. Move `gpu_frame_publisher.*` to the archived list
@@ -1329,7 +1332,7 @@ Status values: `TODO`, `IN-PROGRESS`, `DONE-PENDING-MERGE`, `DONE` (merged),
 | T3.2 | feat/ios-wifi-bitrate | S | T3.1 | G8 | SKIPPED | 2026-11-25 | superseded by T5.4 + T5.8 |
 | T3.3 | feat/wifi-discovery | O | T3.1 | G7 | DONE | 2026-11-26 | Merged locally, CI not run (owner instruction). Mini-plan: docs/plan/T3.3-wifi-discovery.md. receiver links locally (MSYS2 g++), wifi_discovery_test passes; Bonjour browse verified against a local mDNS registration. UNVERIFIED: address resolve (this PC does not answer queries for its own registration) and the Swift change; AC4 CI, AC5 device |
 | DC-3 | (owner) | — | T3.1 | — | TODO | | T3.2 SKIPPED |
-| T4.1 | chore/retire-gpu-ring | S | T0.6 | G9 | TODO | | optional |
+| T4.1 | chore/retire-gpu-ring | S | T0.6 | G9 | SKIPPED | 2026-11-29 | superseded: `--gpu-ring` is the producer for the OBS GPU source plugin (`windows/obs_gpu_source/`), so it stays |
 | T4.2 | docs/soak-signoff | H | soak | — | TODO | | Pre-device evidence only: 30-min fake 4K60 40 Mbps e2e soak PASS locally (107,957 PES, 0 CC errors, memory 21.74 -> 22.3 MiB, handles 821 -> 823). Device soak sign-off still required |
 | T5.0 | diag/ios-nwerror-detail | H | — | — | DONE | 2026-11-26 | Merged without CI (owner instruction). Swift build + stream_sender_test unverified; CI macOS must confirm |
 | T5.1 | ci/xcode-26-sdk | H | — | — | DONE | 2026-11-26 | Merged without CI (owner instruction). Unverified: runner SDK is 26 on macos-15 (else switch to macos-26); API-name step output still to be copied for T5.9/T5.10 |

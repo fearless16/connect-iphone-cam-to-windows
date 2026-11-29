@@ -187,6 +187,15 @@ public:
         }
     }
 
+    // Called for every phone frame, sent or not: restores OBS on time even
+    // when OBS stops reading during the hold and no bytes reach it.
+    void OnTick() {
+        if (!cap_.Holding()) return;
+        const uint64_t nowUs = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count());
+        if (cap_.RestoreDue(nowUs)) Restore();
+    }
+
     // The client left, a new one came, the phone session ended, or the receiver
     // exits: give OBS its CPUs back now.
     void Restore() {
@@ -274,6 +283,7 @@ public:
     // Accepts a waiting OBS connection and notices a closed one. Returns true
     // when the attached client changed (connected, replaced, or gone).
     bool Poll() {
+        decoder_cap_.OnTick();
         if (listener_ == INVALID_SOCKET && !Listen()) return false;
         fd_set readable;
         FD_ZERO(&readable);

@@ -150,31 +150,49 @@ function Test-Elevated {
         [Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
-Add-Type -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-public static class IPhoneUsbPort {
-    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-    static extern IntPtr CreateFileW(string name, uint access, uint share, IntPtr sa, uint disp, uint flags, IntPtr tmpl);
-    [DllImport("kernel32.dll", SetLastError = true)]
-    static extern bool DeviceIoControl(IntPtr h, uint code, byte[] inBuf, int inLen, byte[] outBuf, int outLen, out int ret, IntPtr ov);
-    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
-    // IOCTL_USB_HUB_CYCLE_PORT on the hub: the hub powers the port off and on,
-    // the same as unplugging and replugging the cable.
-    public static string Cycle(string hubInterfacePath, int port) {
-        IntPtr h = CreateFileW(hubInterfacePath, 0x40000000, 2, IntPtr.Zero, 3, 0, IntPtr.Zero);
-        if (h == new IntPtr(-1)) return "open hub failed: " + Marshal.GetLastWin32Error();
-        try {
-            byte[] buf = new byte[8];                     // USB_CYCLE_PORT_PARAMS
-            BitConverter.GetBytes(port).CopyTo(buf, 0);   // ConnectionIndex
-            int returned;
-            if (!DeviceIoControl(h, 0x220444, buf, 8, buf, 8, out returned, IntPtr.Zero))
-                return "cycle port failed: " + Marshal.GetLastWin32Error();
-            return "port cycled, status " + BitConverter.ToUInt32(buf, 4);
-        } finally { CloseHandle(h); }
+# The kernel32 calls are declared in memory with Reflection.Emit. Add-Type would
+# run the C# compiler, which writes its source and DLL to %TEMP%; this script
+# runs elevated and %TEMP% is a folder the user (and any program running as
+# them) can write to, so a planted file there could run as administrator.
+function New-UsbPortNativeType {
+    $assembly = [AppDomain]::CurrentDomain.DefineDynamicAssembly(
+        (New-Object Reflection.AssemblyName 'IPhoneUsbPortNative'), [Reflection.Emit.AssemblyBuilderAccess]::Run)
+    $type = $assembly.DefineDynamicModule('IPhoneUsbPortNative').DefineType(
+        'IPhoneUsbPortNative', [Reflection.TypeAttributes]'Public, Sealed, Abstract')
+    $dllImport = [Runtime.InteropServices.DllImportAttribute]
+    $fields = [Reflection.FieldInfo[]]@($dllImport.GetField('SetLastError'), $dllImport.GetField('CharSet'))
+    $values = [object[]]@($true, [Runtime.InteropServices.CharSet]::Unicode)
+    $methods = @(
+        @('CreateFileW', [IntPtr], [Type[]]@([string], [uint32], [uint32], [IntPtr], [uint32], [uint32], [IntPtr])),
+        @('DeviceIoControl', [bool], [Type[]]@([IntPtr], [uint32], [byte[]], [int], [byte[]], [int],
+                                                [int].MakeByRefType(), [IntPtr])),
+        @('CloseHandle', [bool], [Type[]]@([IntPtr]))
+    )
+    foreach ($m in $methods) {
+        $method = $type.DefineMethod($m[0], [Reflection.MethodAttributes]'Public, Static, PinvokeImpl', $m[1], $m[2])
+        $method.SetCustomAttribute((New-Object Reflection.Emit.CustomAttributeBuilder(
+            $dllImport.GetConstructor([Type[]]@([string])), [object[]]@('kernel32.dll'), $fields, $values)))
     }
+    [void]$type.CreateType()
 }
-'@
+New-UsbPortNativeType
+
+# IOCTL_USB_HUB_CYCLE_PORT on the hub: the hub powers the port off and on, the
+# same as unplugging and replugging the cable.
+function Invoke-UsbHubCyclePort([string]$HubInterfacePath, [int]$Port) {
+    $handle = [IPhoneUsbPortNative]::CreateFileW($HubInterfacePath, [uint32]0x40000000, 2, [IntPtr]::Zero, 3, 0, [IntPtr]::Zero)
+    if ($handle.ToInt64() -eq -1) { return 'open hub failed: ' + [Runtime.InteropServices.Marshal]::GetLastWin32Error() }
+    try {
+        $buffer = New-Object byte[] 8                          # USB_CYCLE_PORT_PARAMS
+        [BitConverter]::GetBytes([int]$Port).CopyTo($buffer, 0)  # ConnectionIndex
+        $returned = 0
+        if (-not [IPhoneUsbPortNative]::DeviceIoControl($handle, [uint32]0x220444, $buffer, 8, $buffer, 8,
+                                                          [ref]$returned, [IntPtr]::Zero)) {
+            return 'cycle port failed: ' + [Runtime.InteropServices.Marshal]::GetLastWin32Error()
+        }
+        return 'port cycled, status ' + [BitConverter]::ToUInt32($buffer, 4)
+    } finally { [void][IPhoneUsbPortNative]::CloseHandle($handle) }
+}
 
 # Software replug: power-cycle the USB port the iPhone is plugged into. Restarting
 # only the data interface or the Apple service does not bring back an iPhone
@@ -185,7 +203,7 @@ function Reset-IPhoneUsbPort($DataInterface) {
     $location = (Get-PnpDeviceProperty -InstanceId $composite -KeyName DEVPKEY_Device_LocationInfo).Data
     if ($location -notmatch 'Port_#(\d+)') { return "no port number in '$location'" }
     $hubPath = '\\?\' + ($hub -replace '\\', '#') + '#{f18a0e88-c30c-11d0-8815-00a0c906bed8}'  # GUID_DEVINTERFACE_USB_HUB
-    return "$location on ${hub}: " + [IPhoneUsbPort]::Cycle($hubPath, [int]$Matches[1])
+    return "$location on ${hub}: " + (Invoke-UsbHubCyclePort $hubPath ([int]$Matches[1]))
 }
 
 # Repair 1 replugs the port in software. Repair 2 also restarts the Apple USB

@@ -56,6 +56,15 @@ if(BUILD_TESTING)
     add_executable(hevc_sps_test ../tests/hevc_sps_test.cpp)
     target_include_directories(hevc_sps_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     add_test(NAME hevc_sps_test COMMAND hevc_sps_test)
+
+    # The tests check with assert(). A Release build defines NDEBUG, which
+    # would turn every check off and let the tests pass without testing.
+    foreach(test_target protocol_selftest relay_timestamp_clock_test relay_recovery_gate_test
+            stream_timing_test wifi_discovery_test crash_report_test obs_tcp_flow_test
+            obs_decoder_cap_test gpu_ring_reader_test gpu_ring_publish_gate_test
+            gpu_frame_transport_contract_test hevc_access_unit_test hevc_sps_test)
+        target_compile_options(${test_target} PRIVATE $<IF:$<CXX_COMPILER_ID:MSVC>,/UNDEBUG,-UNDEBUG>)
+    endforeach()
 endif()
 
 # ---- FFmpeg (install via vcpkg: `vcpkg install ffmpeg`) ----

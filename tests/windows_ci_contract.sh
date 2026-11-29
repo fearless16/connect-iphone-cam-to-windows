@@ -11,6 +11,11 @@ for test_name in protocol_selftest relay_timestamp_clock_test relay_recovery_gat
   grep -q "./${test_name}.exe" "$workflow"
 done
 
+# CMake test targets keep assert() on in Release builds (NDEBUG would make
+# every runtime test pass without checking anything).
+cmake_lists="$(dirname "$0")/../windows/CMakeLists.txt"
+tr -d '' < "$cmake_lists" | grep -q 'target_compile_options(${test_target} PRIVATE $<IF:$<CXX_COMPILER_ID:MSVC>,/UNDEBUG,-UNDEBUG>)'
+
 for source_contract in \
   length_prefixed_hevc_source_contract.sh \
   cmblockbuffer_hevc_source_contract.sh \
