@@ -142,6 +142,8 @@ final class CameraStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     private let sender = StreamSender()
     // T6.1: hands the previous run's crash report to the PC once. Off the video path.
     private let crashReports = CrashReportService()
+    // T5.12: Apple person segmentation. Independent of the preset and bit rate.
+    private let background = BackgroundEffect()
     private var frameNumber: UInt32 = 0
     private var encodedFrameNumber: UInt32 = 0
     private let protocolTimestampLock = OSAllocatedUnfairLock()
@@ -261,6 +263,7 @@ final class CameraStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         }
         startRequested = true
         beginStreamHealth()
+        startBackground()
         updateStreamHealth(camera: "CAMERA starting • requesting access",
                            event: "Preparing \(StreamPreset.stored.rawValue) camera")
         guard AVCaptureDevice.authorizationStatus(for: .video) != .denied else {
@@ -666,6 +669,29 @@ final class CameraStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         encoderStateLock.unlock()
     }
 
+    // MARK: - T5.12 Background
+    var onBackgroundChanged: ((BackgroundMode) -> Void)?
+
+    /// Main queue. Changes only what is drawn behind the person: never the camera
+    /// format, the preset, the bit rate or the PC connection.
+    func setBackground(_ mode: BackgroundMode) {
+        UserDefaults.standard.set(mode.rawValue, forKey: BackgroundMode.preferenceKey)
+        background.setMode(mode)
+        publishBackground(mode)
+        report("Background \(mode.title)")
+    }
+
+    private func startBackground() {
+        background.onStatus = { [weak self] message in self?.report(message) }
+        background.onModeChanged = { [weak self] mode in self?.publishBackground(mode) }
+        background.setMode(.stored)
+        publishBackground(.stored)
+    }
+
+    private func publishBackground(_ mode: BackgroundMode) {
+        DispatchQueue.main.async { [weak self] in self?.onBackgroundChanged?(mode) }
+    }
+
     private func publishPreset(_ preset: StreamPreset) {
         DispatchQueue.main.async { [weak self] in self?.onPresetChanged?(preset) }
     }
@@ -856,12 +882,17 @@ final class CameraStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
             createEncoder(width: width, height: height)
         }
         guard let activeEncoder = activeEncoder() else { return }
+        // T5.12: before the forced keyframe is consumed, so a skipped frame keeps it.
+        guard let frame = background.process(px, at: CMTimeGetSeconds(pts)) else {
+            recordEncoderDrop()
+            return
+        }
         let frameProperties: CFDictionary? = consumeForcedKeyFrame()
             ? [kVTEncodeFrameOptionKey_ForceKeyFrame as String: true] as CFDictionary
             : nil
         var flags: VTEncodeInfoFlags = []
         let status = VTCompressionSessionEncodeFrame(activeEncoder.session,
-                                                     imageBuffer: px,
+                                                     imageBuffer: frame,
                                                      presentationTimeStamp: pts,
                                                      duration: .invalid,
                                                      frameProperties: frameProperties,
@@ -1571,6 +1602,7 @@ final class CameraStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         healthLock.unlock()
         deliverStreamHealth(text, revision: revision)
         publishDiagnostics()
+        publishBackground(background.mode)
         sessionQueue.async { [weak self] in
             guard let self, self.isConfigured, !self.stopped else { return }
             self.publishOutputOrientation(self.activeOutputOrientation)

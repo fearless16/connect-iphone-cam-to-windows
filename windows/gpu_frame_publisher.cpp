@@ -3,7 +3,8 @@
 #include <cstdio>
 #include <dxgi.h>
 #include <dxgi1_2.h>
-#include <sddl.h>
+
+#include "gpu_control_mapping.h"
 
 extern "C" {
 #include <libavutil/frame.h>
@@ -74,19 +75,8 @@ HRESULT GpuFramePublisher::Initialize(const AVFrame* frame, uint64_t source_time
         return E_INVALIDARG;
     }
 
-    PSECURITY_DESCRIPTOR security_descriptor = nullptr;
-    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
-            L"D:(A;;GRGW;;;SY)(A;;GRGW;;;LS)(A;;GRGW;;;OW)",
-            SDDL_REVISION_1, &security_descriptor, nullptr)) {
-        return HRESULT_FROM_WIN32(GetLastError());
-    }
-    SECURITY_ATTRIBUTES attributes{};
-    attributes.nLength = sizeof(attributes);
-    attributes.lpSecurityDescriptor = security_descriptor;
-    mapping_ = CreateFileMappingW(INVALID_HANDLE_VALUE, &attributes, PAGE_READWRITE,
-                                  0, sizeof(ControlBlock),
-                                  iphone_camera::gpu_transport::kControlMappingName);
-    LocalFree(security_descriptor);
+    mapping_ = gpu_ring::OpenOrCreateControlMapping(iphone_camera::gpu_transport::kControlMappingName,
+                                                    sizeof(ControlBlock));
     if (!mapping_) return HRESULT_FROM_WIN32(GetLastError());
     control_ = static_cast<ControlBlock*>(MapViewOfFile(mapping_, FILE_MAP_WRITE,
                                                          0, 0, sizeof(ControlBlock)));
@@ -96,28 +86,25 @@ HRESULT GpuFramePublisher::Initialize(const AVFrame* frame, uint64_t source_time
     // generation in place, so read it whether or not the block is valid:
     // every re-created ring gets a new generation while the mapping lives.
     const uint32_t previous_generation = control_->generation;
-    // Invalidate first and publish magic last. A Frame Server reader then
-    // observes either a complete old block, a retryable invalid block, or a
-    // complete new block—never a mixed producer generation.
-    control_->magic = 0;
-    MemoryBarrier();
-    ZeroMemory(control_, sizeof(*control_));
-    control_->version = iphone_camera::gpu_transport::kVersion;
-    control_->size = sizeof(*control_);
-    control_->width = static_cast<uint32_t>(frame->width);
-    control_->height = static_cast<uint32_t>(frame->height);
-    control_->frame_rate_numerator = 60;
-    control_->frame_rate_denominator = 1;
-    control_->producer_pid = GetCurrentProcessId();
-    control_->generation = previous_generation + 1;
+    // Build the whole block first: the OBS source keeps showing its last frame
+    // until the new ring is ready, instead of going black while it is created.
+    ControlBlock next{};
+    next.version = iphone_camera::gpu_transport::kVersion;
+    next.size = sizeof(next);
+    next.width = static_cast<uint32_t>(frame->width);
+    next.height = static_cast<uint32_t>(frame->height);
+    next.frame_rate_numerator = 60;
+    next.frame_rate_denominator = 1;
+    next.producer_pid = GetCurrentProcessId();
+    next.generation = previous_generation + 1;
 
     Microsoft::WRL::ComPtr<IDXGIDevice> dxgi_device;
     Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
     DXGI_ADAPTER_DESC adapter_desc{};
     if (FAILED(device_.As(&dxgi_device)) || FAILED(dxgi_device->GetAdapter(&adapter)) ||
         FAILED(adapter->GetDesc(&adapter_desc))) return E_FAIL;
-    control_->adapter.low_part = adapter_desc.AdapterLuid.LowPart;
-    control_->adapter.high_part = adapter_desc.AdapterLuid.HighPart;
+    next.adapter.low_part = adapter_desc.AdapterLuid.LowPart;
+    next.adapter.high_part = adapter_desc.AdapterLuid.HighPart;
 
     // Do not clone the decoder descriptor: it carries decoder-only flags and
     // a coded-size array layout that cannot be turned into a shared texture.
@@ -160,14 +147,21 @@ HRESULT GpuFramePublisher::Initialize(const AVFrame* frame, uint64_t source_time
                     static_cast<unsigned long>(share_hr));
             return share_hr;
         }
-        control_->slots[i].shared_texture_handle =
+        next.slots[i].shared_texture_handle =
             static_cast<uint64_t>(reinterpret_cast<uintptr_t>(shared_handles_[i]));
-        control_->slots[i].producer_key = 0;
-        control_->slots[i].consumer_key = 1;
+        next.slots[i].producer_key = 0;
+        next.slots[i].consumer_key = 1;
         // Newly-created keyed mutexes start with key zero, owned by producer.
     }
     origin_source_us_ = source_timestamp_us;
     origin_time_100ns_ = current_time_100ns();
+    // Invalidate first and publish magic last. A reader then observes either a
+    // complete old block, a retryable invalid block, or a complete new block,
+    // never a mixed producer generation.
+    control_->magic = 0;
+    MemoryBarrier();
+    next.magic = 0;
+    CopyMemory(control_, &next, sizeof(next));
     MemoryBarrier();
     control_->magic = iphone_camera::gpu_transport::kMagic;
     fprintf(stdout, "INFO: GPU ring ready for the OBS GPU source (generation %lu)\n",

@@ -98,10 +98,15 @@ cpp_test tests/obs_tcp_flow_test.cpp windows
 cpp_test tests/obs_decoder_cap_test.cpp windows
 cpp_test tests/gpu_ring_reader_test.cpp windows
 cpp_test tests/gpu_ring_publish_gate_test.cpp windows
+cpp_test tests/transport_failover_test.cpp windows
 # The GPU ring control block includes <windows.h>.
 case "$(uname -s)" in
   MINGW*|MSYS*|CYGWIN*) cpp_test tests/gpu_frame_transport_contract_test.cpp windows ;;
   *) skip "tests/gpu_frame_transport_contract_test.cpp" "needs <windows.h> (CI windows job runs it)" ;;
+esac
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*) cpp_test tests/gpu_control_mapping_test.cpp windows ;;
+  *) skip "tests/gpu_control_mapping_test.cpp" "needs <windows.h> (CI windows job runs it)" ;;
 esac
 
 echo "== Swift runtime tests"
@@ -126,6 +131,7 @@ swift_test tests/cmblockbuffer_hevc_test.swift ios/LengthPrefixedHEVC.swift -fra
 swift_test tests/stream_header_test.swift shared/StreamHeader.swift
 swift_test tests/quality_advisor_test.swift ios/QualityAdvisor.swift
 swift_test tests/crash_report_store_test.swift ios/CrashReportStore.swift
+swift_test tests/background_options_test.swift ios/BackgroundOptions.swift
 swift_test tests/stream_sender_test.swift ios/StreamSender.swift shared/StreamHeader.swift
 
 echo "== End-to-end (receiver.exe)"

@@ -201,6 +201,27 @@ grep -q 'systemPressureState' "$source"
 grep -q 'thermalTelemetry' "$source"
 grep -q 'pressureTelemetry' "$source"
 
+# T5.12: the encoder gets the background frame, a skipped frame keeps a pending
+# forced keyframe, and choosing a background never touches quality or the link.
+grep -q 'imageBuffer: frame,' "$source"
+awk '
+  /func captureOutput\(/ { in_f = 1 }
+  in_f && /background\.process\(px/ { process_line = NR }
+  in_f && /consumeForcedKeyFrame\(\)/ { key_line = NR; exit }
+  END { exit !(process_line && key_line && process_line < key_line) }
+' "$source"
+set_background_body=$(tr -d '\r' < "$source" | awk '
+  /func setBackground\(/ { in_f = 1 }
+  in_f { print }
+  in_f && /^    }$/ { exit }
+')
+printf '%s\n' "$set_background_body" | grep -q 'background.setMode(mode)'
+if printf '%s\n' "$set_background_body" |
+    grep -Eq 'setPreset|applyFormat|[bB]itRate|invalidateEncoder|resetForDiscontinuity|restartListening'; then
+  echo "setBackground must not change quality or the PC connection" >&2
+  exit 1
+fi
+
 # T2.2: phone latency telemetry (encode and queue latency).
 grep -q 'LATENCY encode' "$source"
 grep -q 'synchronizationClock' "$source"
