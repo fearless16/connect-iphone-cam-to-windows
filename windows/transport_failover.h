@@ -10,7 +10,8 @@
 // USB service is as bad: asking it again blocks for about 10 s. So a USB link
 // that went silent, delivered nothing, or was lost twice within kFlapWindowMs is
 // rested for kUsbRestMs and Wi-Fi is tried first. USB is still tried whenever
-// Wi-Fi fails, so resting it can never leave the receiver without a transport.
+// Wi-Fi fails, and a Wi-Fi session that went silent or delivered nothing ends
+// the rest, so resting USB can never leave the receiver without a transport.
 #include <cstdint>
 
 namespace transport_failover {
@@ -42,7 +43,11 @@ public:
     // `stalled`: the link went silent instead of closing.
     void OnSessionEnded(Transport used, int64_t now_ms, uint64_t frames, bool stalled) noexcept {
         after_failed_attempt_ = false;
-        if (used != Transport::Usb) return;
+        if (used != Transport::Usb) {
+            // Wi-Fi is no better: do not hold the video on it, try USB now.
+            if (stalled || frames == 0) usb_rested_until_ms_ = INT64_MIN;
+            return;
+        }
         const bool flapping = lost_before_ && now_ms - last_usb_loss_ms_ <= kFlapWindowMs;
         if (stalled || frames == 0 || flapping) usb_rested_until_ms_ = now_ms + kUsbRestMs;
         lost_before_ = true;

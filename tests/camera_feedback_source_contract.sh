@@ -75,6 +75,25 @@ awk '
 ' "$streamer"
 grep -q 'streamer.setWiFiEnabled' "$view_controller"
 
+# A camera that runs without delivering frames is restarted (CaptureStallPolicy),
+# never called healthy on resume, and iOS holding it because of heat is said so.
+grep -q 'stallPolicy.action(captureAge: captureAge, interrupted: session.isInterrupted, now: now) == .restart' "$streamer"
+grep -q 'stallPolicy.sessionStarted(now:' "$streamer"
+grep -q 'self.captureIsLive(), !self.isEncoderSetupFailed()' "$streamer"
+grep -q 'AVCaptureSessionInterruptionReasonKey' "$streamer"
+grep -q 'videoDeviceNotAvailableDueToSystemPressure' "$streamer"
+grep -q 'phone too hot' "$streamer"
+awk '
+  /stallPolicy\.action\(/ { in_stall = 1 }
+  in_stall && /session\.stopRunning\(\)/ { stop_line = NR }
+  in_stall && /recoverSession\(/ { recover_line = NR; exit }
+  END { exit !(stop_line && recover_line && stop_line < recover_line) }
+' "$streamer"
+if grep -q 'reason) recovered"' "$streamer"; then
+  echo "recovery must not claim success before a camera frame arrived" >&2
+  exit 1
+fi
+
 # T5.4: the preset control talks to CameraStreamer only.
 grep -q 'streamer.setPreset' "$view_controller"
 # T5.9: the Cinematic aperture and focus go through CameraStreamer only.
@@ -94,6 +113,9 @@ reset_calls=$(grep -c 'resetAdaptiveBitRate()' "$streamer")
 # taps Switch, so the one place that applies a preset is setPreset itself and
 # nothing else in CameraStreamer calls it.
 grep -q 'presetAdvisor.advice' "$streamer"
+# A new connection keeps the pause between two recommendations.
+grep -q 'presetAdvisor.reset()' "$streamer"
+[ "$(grep -c 'PresetAdvisor()' "$streamer")" -eq 1 ]
 grep -q 'streamer.onAdvice' "$view_controller"
 set_preset_uses=$(grep -c 'setPreset(' "$streamer")
 [ "$set_preset_uses" -eq 1 ]

@@ -42,6 +42,7 @@ workflow below.
 | `ios/QualityAdvisor.swift` | Adaptive bit rate controller (pure) | Foundation | Supported |
 | `ios/CrashReportStore.swift` | Crash-report framing and one-file store (pure) | Foundation | Supported |
 | `ios/BackgroundOptions.swift` | Background modes and mask rules (pure) | Foundation | Supported |
+| `ios/CaptureStallPolicy.swift` | When a camera without frames is restarted (pure) | Foundation | Supported |
 | `ios/BackgroundEffect.swift` | Background blur/remove per frame, independent of quality (T5.12) | `BackgroundOptions`, Vision, Core Image | Supported (device check open) |
 | `ios/CrashReportService.swift` | MetricKit crash capture; serves the report once on port 12347 (never the video path) | `CrashReportStore`, MetricKit, Network | Supported |
 | `windows/receiver.cpp` | USB host discovery, TCP, header validation, OBS relay, crash-report fetch, `--gpu-ring` GPU ring producer | protocol, `relay_*.h`, `hevc_access_unit.h`, FFmpeg, usbmuxd, Winsock | Supported |

@@ -132,6 +132,7 @@ swift_test tests/stream_header_test.swift shared/StreamHeader.swift
 swift_test tests/quality_advisor_test.swift ios/QualityAdvisor.swift
 swift_test tests/crash_report_store_test.swift ios/CrashReportStore.swift
 swift_test tests/background_options_test.swift ios/BackgroundOptions.swift
+swift_test tests/capture_stall_policy_test.swift ios/CaptureStallPolicy.swift
 swift_test tests/stream_sender_test.swift ios/StreamSender.swift shared/StreamHeader.swift
 
 echo "== End-to-end (receiver.exe)"

@@ -1347,7 +1347,7 @@ bool wait_wifi_step(int timeoutMs) {
 
 // Returns the phone's IPv4 address, or an empty string when none was found.
 // Never fatal: the caller retries on the next connection attempt. One lookup at
-// a time: the main loop and the standby thread share g_wifi.
+// a time (g_wifi): --wifi runs it here, the default mode only on the standby thread.
 static std::string discover_iphone_wifi_host() {
     static std::mutex discoveryMutex;
     std::lock_guard<std::mutex> oneLookup(discoveryMutex);
@@ -1428,15 +1428,19 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         return host_;
     }
-    void SetHost(const std::string& host) {
-        std::lock_guard<std::mutex> lock(mutex_);
-        host_ = host;
-    }
     void SetPaused(bool paused) { paused_.store(paused); }
+    // The address is missing or did not answer: look the phone up again now
+    // instead of at the next refresh. Never waits for the lookup.
+    void RefreshNow() { refreshNow_.store(true); }
 
 private:
     static constexpr int kRefreshMs = 30'000;
     static constexpr int kMissesBeforeWarning = 2;  // one lost mDNS reply is normal
+
+    void SetHost(const std::string& host) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        host_ = host;
+    }
 
     bool Stopping() const { return stop_.load() || g_stopRequested.load(); }
 
@@ -1464,7 +1468,7 @@ private:
                     }
                 }
             }
-            for (int waited = 0; waited < kRefreshMs && !Stopping(); waited += 50) {
+            for (int waited = 0; waited < kRefreshMs && !Stopping() && !refreshNow_.exchange(false); waited += 50) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(50));
             }
         }
@@ -1474,6 +1478,7 @@ private:
     std::string host_;  // guarded by mutex_
     std::atomic<bool> stop_{false};
     std::atomic<bool> paused_{false};
+    std::atomic<bool> refreshNow_{false};
     std::thread thread_;  // last: it uses the members above
 };
 
@@ -1629,19 +1634,19 @@ static int run_receiver(bool obsUdpRelay, bool obsTcp, const std::string& usbNet
         const bool overNetwork = directTcp || wifiAttempt;
         SOCKET fd = INVALID_SOCKET;
         if (wifiAttempt && standby) {
-            // The known address first: no search while the video is down.
+            // Only the known address: a search takes seconds in which USB could
+            // be back, so it runs on the standby thread while this loop goes on.
             target = standby->Host();
             if (!target.empty()) {
                 log_line(stdout, "INFO: auto-switching to Wi-Fi %s\n", target.c_str());
                 fd = connect_to_device(target.c_str(), true);
             }
-        }
-        if (fd == INVALID_SOCKET) {
+            if (fd == INVALID_SOCKET) standby->RefreshNow();
+        } else {
             if (wifiAttempt) {
                 target = discover_iphone_wifi_host();
                 if (!target.empty()) {
                     log_line(stdout, "INFO: Wi-Fi discovery found the iPhone at %s\n", target.c_str());
-                    if (standby) standby->SetHost(target);
                 } else if (!g_stopRequested.load()) {
                     log_line(stderr, "INFO: no iPhone found on Wi-Fi (is Wi-Fi mode on in the app?)\n");
                 }

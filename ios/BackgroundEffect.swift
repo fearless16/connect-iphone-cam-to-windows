@@ -9,35 +9,45 @@ import os
 /// Core Image. It takes a camera frame and returns one of the same size and pixel
 /// format: the capture format, frame rate and bit rate are not its business (T5.12).
 ///
-/// Vision runs on its own queue, latest frame only, so the capture queue never
-/// waits for it. `process` is called on the capture queue only.
+/// Drawing and person detection each run on their own queue, so neither holds up
+/// the camera. Frames come out in the order they went in.
 final class BackgroundEffect {
 
-    /// Any queue. The effect turned itself off or cannot find the person.
+    /// Any queue. The effect cannot draw or cannot find the person.
     var onStatus: ((String) -> Void)?
-    /// Any queue. The mode changed without the user (the compositor failed).
-    var onModeChanged: ((BackgroundMode) -> Void)?
 
-    // lock protects gate, mask, visionBusy and visionFailureReported.
+    // lock protects gate, mask, pacer, pendingFrames and visionFailureReportedAt.
     private let lock = OSAllocatedUnfairLock()
     private var gate = BackgroundMaskGate()
     private var mask: CVPixelBuffer?
-    private var visionBusy = false
-    private var visionFailureReported = false
+    private var pacer = MaskRequestPacer()
+    private var pendingFrames = 0
+    private var visionFailureReportedAt: Double?
+    private static let visionFailureRepeatSeconds = 30.0
 
-    private let visionQueue = DispatchQueue(label: "background.vision", qos: .userInitiated)
-    // visionQueue only. The request keeps state between frames, so it is reused.
-    private lazy var request: VNGeneratePersonSegmentationRequest = {
-        let request = VNGeneratePersonSegmentationRequest()
-        request.qualityLevel = .balanced
-        request.outputPixelFormat = kCVPixelFormatType_OneComponent8
-        return request
-    }()
+    /// One frame being drawn and one waiting. More only adds delay and keeps
+    /// camera buffers away from the camera.
+    private static let maxPendingFrames = 2
+    private let renderQueue = DispatchQueue(label: "background.render", qos: .userInteractive)
 
-    // Capture queue only. No colour management: the camera's own colours go
-    // through untouched, and the buffer attachments describe them.
+    /// One Vision request with its queue. The request keeps state between frames,
+    /// so it is reused; a hung one is replaced together with its queue.
+    private final class Detector {
+        let queue = DispatchQueue(label: "background.vision", qos: .userInitiated)
+        let request: VNGeneratePersonSegmentationRequest = {
+            let request = VNGeneratePersonSegmentationRequest()
+            request.qualityLevel = .balanced
+            request.outputPixelFormat = kCVPixelFormatType_OneComponent8
+            return request
+        }()
+    }
+
+    // renderQueue only, all of the following. No colour management: the camera's
+    // own colours go through untouched, and the buffer attachments describe them.
+    private var detector = Detector()
     private lazy var context = CIContext(options: [.workingColorSpace: NSNull(),
                                                    .cacheIntermediates: false])
+    private var blankBuffer: CVPixelBuffer?
     private var pool: CVPixelBufferPool?
     private var poolWidth = 0
     private var poolHeight = 0
@@ -49,7 +59,7 @@ final class BackgroundEffect {
         lock.lock()
         gate.setMode(mode)
         if mode == .off { mask = nil }
-        visionFailureReported = false
+        visionFailureReportedAt = nil
         lock.unlock()
     }
 
@@ -59,62 +69,129 @@ final class BackgroundEffect {
         return gate.mode
     }
 
-    /// Returns the frame to encode, or nil when this frame must be skipped.
-    func process(_ frame: CVPixelBuffer, at time: Double) -> CVPixelBuffer? {
+    /// Capture queue. False: no background, and every earlier frame was delivered,
+    /// so the caller may use the camera frame as it is.
+    var isActive: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return gate.mode != .off || pendingFrames > 0
+    }
+
+    /// Capture queue only, never waits. `deliver` gets the frame to encode on the
+    /// render queue, or nil when this frame must be skipped.
+    func process(_ frame: CVPixelBuffer, at time: Double, deliver: @escaping (CVPixelBuffer?) -> Void) {
+        lock.lock()
+        let accepted = pendingFrames < Self.maxPendingFrames
+        if accepted { pendingFrames += 1 }
+        lock.unlock()
+        guard accepted else {
+            deliver(nil)
+            return
+        }
+        renderQueue.async { [weak self] in
+            guard let self else { return }
+            autoreleasepool { deliver(self.draw(frame, at: time)) }
+            self.lock.lock()
+            self.pendingFrames -= 1
+            self.lock.unlock()
+        }
+    }
+
+    private func draw(_ frame: CVPixelBuffer, at time: Double) -> CVPixelBuffer? {
+        let thermal = ProcessInfo.processInfo.thermalState
         lock.lock()
         let decision = gate.decide(width: CVPixelBufferGetWidth(frame),
                                    height: CVPixelBufferGetHeight(frame), now: time)
         let mode = gate.mode
         let epoch = gate.epoch
         let currentMask = decision == .composite ? mask : nil
-        let startVision = decision != .passThrough && !visionBusy
-        if startVision { visionBusy = true }
+        let detection = decision == .passThrough ? .skip : pacer.decide(now: time, thermal: thermal)
+        let run = pacer.run
+        let blank = (decision == .composite || decision == .conceal) && gate.mustBlank()
         lock.unlock()
 
         guard decision != .passThrough else { return frame }
-        if startVision { requestMask(for: frame, at: time, epoch: epoch) }
+        switch detection {
+        case .skip:
+            break
+        case .start:
+            requestMask(for: frame, at: time, epoch: epoch, run: run)
+        case .restart:
+            detector = Detector()
+            onStatus?("Person detection hung • restarted")
+            requestMask(for: frame, at: time, epoch: epoch, run: run)
+        case .stuck:
+            onStatus?("Person detection stopped • picture hidden • restart the app or turn the background off")
+        }
+        if decision == .wait { return nil }
+        if blank { return blankFrame(like: frame) }
 
         // No free buffer means the encoder is behind: skip this frame. That is not
-        // a compositor failure, so it never turns the background off.
+        // a compositor failure, so it never blanks the picture.
         guard let output = makeOutput(like: frame) else { return nil }
-        let rendered = autoreleasepool { render(frame, mask: currentMask, mode: mode, into: output) }
+        let rendered = render(frame, mask: currentMask, mode: mode, into: output)
         lock.lock()
-        let giveUp = gate.renderFinished(succeeded: rendered)
-        if giveUp {
-            gate.setMode(.off)
-            mask = nil
-        }
+        let event = gate.renderFinished(succeeded: rendered)
+        let broken = gate.isBroken
         lock.unlock()
-        if giveUp {
-            onStatus?("Background failed • turned off to keep the stream live")
-            onModeChanged?(.off)
+        switch event {
+        case .none: break
+        case .broke: onStatus?("Background failed • picture hidden until it works again")
+        case .recovered: onStatus?("Background works again")
         }
-        return rendered ? output : nil
+        if rendered {
+            blankBuffer = nil
+            return output
+        }
+        return broken ? blankFrame(like: frame) : nil
     }
 
-    private func requestMask(for frame: CVPixelBuffer, at time: Double, epoch: UInt64) {
-        visionQueue.async { [weak self] in
-            guard let self else { return }
+    private func requestMask(for frame: CVPixelBuffer, at time: Double, epoch: UInt64, run: UInt64) {
+        let detector = self.detector
+        detector.queue.async { [weak self] in
             var result: CVPixelBuffer?
             var failure = "no mask"
             autoreleasepool {
                 do {
                     // The capture connection already rotated the picture.
                     try VNImageRequestHandler(cvPixelBuffer: frame, orientation: .up, options: [:])
-                        .perform([self.request])
-                    result = self.request.results?.first?.pixelBuffer
+                        .perform([detector.request])
+                    result = detector.request.results?.first?.pixelBuffer
                 } catch {
                     failure = error.localizedDescription
                 }
             }
+            guard let self else { return }
             self.lock.lock()
-            self.visionBusy = false
-            if let result, self.gate.acceptMask(epoch: epoch, frameTime: time) { self.mask = result }
-            let firstFailure = result == nil && !self.visionFailureReported
-            if firstFailure { self.visionFailureReported = true }
+            let current = self.pacer.finished(run: run)
+            if current, let result, self.gate.acceptMask(epoch: epoch, frameTime: time) { self.mask = result }
+            let sinceReport = self.visionFailureReportedAt.map { abs(time - $0) } ?? .infinity
+            let reportFailure = current && result == nil && sinceReport >= Self.visionFailureRepeatSeconds
+            if reportFailure { self.visionFailureReportedAt = time }
             self.lock.unlock()
-            if firstFailure { self.onStatus?("Person detection failed: \(failure)") }
+            if reportFailure { self.onStatus?("Person detection failed: \(failure)") }
         }
+    }
+
+    /// A black picture that needs neither the GPU nor the room. It stands in while
+    /// the compositor is broken, so the stream stays alive without showing anything.
+    private func blankFrame(like frame: CVPixelBuffer) -> CVPixelBuffer? {
+        if let blankBuffer, CVPixelBufferGetWidth(blankBuffer) == CVPixelBufferGetWidth(frame),
+           CVPixelBufferGetHeight(blankBuffer) == CVPixelBufferGetHeight(frame) {
+            return blankBuffer
+        }
+        blankBuffer = nil
+        guard let buffer = makeOutput(like: frame), CVPixelBufferGetPlaneCount(buffer) == 2,
+              CVPixelBufferLockBaseAddress(buffer, []) == kCVReturnSuccess else { return nil }
+        defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+        // Black in video-range YCbCr: luma 16, chroma 128.
+        for (plane, value) in [(0, Int32(16)), (1, Int32(128))] {
+            guard let base = CVPixelBufferGetBaseAddressOfPlane(buffer, plane) else { return nil }
+            memset(base, value, CVPixelBufferGetBytesPerRowOfPlane(buffer, plane) *
+                                CVPixelBufferGetHeightOfPlane(buffer, plane))
+        }
+        blankBuffer = buffer
+        return buffer
     }
 
     /// A nil mask conceals the whole picture.

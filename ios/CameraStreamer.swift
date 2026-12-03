@@ -112,6 +112,11 @@ final class CameraStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     // live. Less heat and battery over a long session. Protected by
     // encoderStateLock; set from the sender's connection callback.
     private var receiverWantsVideo = false
+    // Protected by encoderStateLock: the encoder sat idle with no PC, so its rate
+    // control is out of date and the next frame gets a new one.
+    private var videoPausedUptime: TimeInterval?
+    private var encoderIsStale = false
+    private static let encoderStaleAfterSeconds: TimeInterval = 1
     // T5.8: link-window state. Accessed only on sessionQueue. The window's drops
     // and queue wait arrive with each StreamSender.LinkStats reading.
     private var bitrateController = BitrateController()
@@ -128,6 +133,8 @@ final class CameraStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     // and an encode failure cannot rebuild the session concurrently.
     private var recoveryScheduled = false
     private var recoveryAttempt = 0
+    private var stallPolicy = CaptureStallPolicy()
+    private var interruptionHealth = "CAMERA interrupted • recovering"
     private var videoDevice: AVCaptureDevice?
     private var videoOutput: AVCaptureVideoDataOutput?
     private var activeOutputOrientation: OutputOrientation = .landscape
@@ -166,6 +173,8 @@ final class CameraStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     private var usbFPS = 0.0
     private var captureDropCount: UInt64 = 0
     private var encoderDropCount: UInt64 = 0
+    // T5.12: frames left out because their background was not ready in time.
+    private var backgroundSkipCount: UInt64 = 0
     private var malformedAccessUnitDropCount: UInt64 = 0
     private var transportDropCount: UInt64 = 0
     // T2.2: encode latency = now - capture PTS (host clock); queue latency comes from StreamSender.
@@ -220,8 +229,8 @@ final class CameraStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
             },
             center.addObserver(forName: .AVCaptureSessionWasInterrupted,
                                object: session,
-                               queue: .main) { [weak self] _ in
-                self?.handleSessionInterruption()
+                               queue: .main) { [weak self] notification in
+                self?.handleSessionInterruption(notification)
             },
             center.addObserver(forName: .AVCaptureSessionInterruptionEnded,
                                object: session,
@@ -573,7 +582,7 @@ final class CameraStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         liveBitRate = nil
         encoderStateLock.unlock()
         bitrateController = BitrateController()
-        presetAdvisor = PresetAdvisor()
+        presetAdvisor.reset()
         publishBitrateHealth()
     }
 
@@ -683,7 +692,6 @@ final class CameraStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
 
     private func startBackground() {
         background.onStatus = { [weak self] message in self?.report(message) }
-        background.onModeChanged = { [weak self] mode in self?.publishBackground(mode) }
         background.setMode(.stored)
         publishBackground(.stored)
     }
@@ -882,11 +890,30 @@ final class CameraStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
             createEncoder(width: width, height: height)
         }
         guard let activeEncoder = activeEncoder() else { return }
-        // T5.12: before the forced keyframe is consumed, so a skipped frame keeps it.
-        guard let frame = background.process(px, at: CMTimeGetSeconds(pts)) else {
-            recordEncoderDrop()
+        guard background.isActive else {
+            encode(px, pts: pts, with: activeEncoder)
             return
         }
+        // T5.12: the background is drawn on its own queue, so it never holds up
+        // the camera. Before the forced keyframe is consumed: a skipped frame keeps it.
+        background.process(px, at: CMTimeGetSeconds(pts)) { [weak self] frame in
+            guard let self else { return }
+            if let frame {
+                self.encode(frame, pts: pts, with: activeEncoder)
+            } else {
+                self.recordBackgroundSkip()
+            }
+        }
+    }
+
+    /// On the capture queue, or on the background queue while a background is
+    /// on. Never both at once: the capture queue encodes directly only after the
+    /// last background frame was delivered (`BackgroundEffect.isActive`).
+    private func encode(_ frame: CVPixelBuffer, pts: CMTime,
+                        with activeEncoder: (session: VTCompressionSession, generation: UInt64)) {
+        // The frame may have waited for its background: skip it if the PC went
+        // away or the encoder was replaced meanwhile.
+        guard receiverWantsVideoNow(), isCurrentEncoderGeneration(activeEncoder.generation) else { return }
         let frameProperties: CFDictionary? = consumeForcedKeyFrame()
             ? [kVTEncodeFrameOptionKey_ForceKeyFrame as String: true] as CFDictionary
             : nil
@@ -899,6 +926,8 @@ final class CameraStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
                                                      sourceFrameRefcon: UnsafeMutableRawPointer(bitPattern: UInt(activeEncoder.generation)),
                                                      infoFlagsOut: &flags)
         if status != noErr {
+            // Replaced while this frame was being encoded: the new one is fine.
+            guard isCurrentEncoderGeneration(activeEncoder.generation) else { return }
             invalidateEncoder(reason: status == kVTInvalidSessionErr
                               ? "Encoder reset after interruption"
                               : "Frame encoder error: \(status)")
@@ -1046,7 +1075,7 @@ final class CameraStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     private func encoderNeedsRebuild(width: Int, height: Int) -> Bool {
         encoderStateLock.lock()
         defer { encoderStateLock.unlock() }
-        return encoder != nil && (encoderWidth != width || encoderHeight != height)
+        return encoder != nil && (encoderIsStale || encoderWidth != width || encoderHeight != height)
     }
 
     private func applyOutputOrientation(_ orientation: OutputOrientation,
@@ -1317,6 +1346,14 @@ final class CameraStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         if shouldPublish { publishDiagnostics() }
     }
 
+    private func recordBackgroundSkip() {
+        telemetryLock.lock()
+        backgroundSkipCount &+= 1
+        let shouldPublish = backgroundSkipCount == 1 || backgroundSkipCount % 30 == 0
+        telemetryLock.unlock()
+        if shouldPublish { publishDiagnostics() }
+    }
+
     private func recordMalformedAccessUnitDrop(reason: String) {
         telemetryLock.lock()
         malformedAccessUnitDropCount &+= 1
@@ -1364,10 +1401,10 @@ final class CameraStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         telemetryLock.lock()
         diagnosticsRevision &+= 1
         let revision = diagnosticsRevision
-        let text = String(format: "%@ • %@ • %@\nSENSOR %.1f • HEVC %.1f • USB %.1f fps\nDROPS capture %llu • HEVC %llu • malformed %llu • transport %llu\nLATENCY encode %.0f ms • queue %.0f ms (max per 1 s)\nLINK reconnects %llu • last: %@",
+        let text = String(format: "%@ • %@ • %@\nSENSOR %.1f • HEVC %.1f • USB %.1f fps\nDROPS capture %llu • HEVC %llu • background %llu • malformed %llu • transport %llu\nLATENCY encode %.0f ms • queue %.0f ms (max per 1 s)\nLINK reconnects %llu • last: %@",
                           activeFormatTelemetry, thermalTelemetry, pressureTelemetry,
                           sensorFPS, encoderFPS, usbFPS,
-                          captureDropCount, encoderDropCount,
+                          captureDropCount, encoderDropCount, backgroundSkipCount,
                           malformedAccessUnitDropCount, transportDropCount,
                           shownEncodeLatencyMs, shownQueueLatencyMs,
                           linkDropCount, lastLinkDropReason)
@@ -1481,9 +1518,9 @@ final class CameraStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         return isCurrent && isEnabled
     }
 
-    // Observability only: this timer never restarts capture, VideoToolbox, or
-    // the sender. It gives the person holding the phone an honest stalled or
-    // recovered state while existing recovery paths keep their ownership.
+    // Gives the person holding the phone an honest stalled or recovered state,
+    // and restarts a capture session that runs without delivering frames. The
+    // sender and VideoToolbox keep their own recovery paths.
     private func startLivenessWatchdog() {
         dispatchPrecondition(condition: .onQueue(sessionQueue))
         guard livenessWatchdog == nil else { return }
@@ -1496,6 +1533,7 @@ final class CameraStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         captureStalledReported = false
         receiverStalledReported = false
         healthLock.unlock()
+        stallPolicy = CaptureStallPolicy()
         let timer = DispatchSource.makeTimerSource(queue: sessionQueue)
         timer.schedule(deadline: .now() + 1, repeating: 1)
         timer.setEventHandler { [weak self] in self?.evaluateLiveness() }
@@ -1517,8 +1555,8 @@ final class CameraStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         captureStalledReported = false
         healthLock.unlock()
         if resumed {
-            updateStreamHealth(camera: "CAMERA active • capture resumed",
-                               event: "Camera frames resumed")
+            updateStreamHealth(camera: "CAMERA active • capture resumed")
+            report("Camera frames resumed")
         }
     }
 
@@ -1534,13 +1572,24 @@ final class CameraStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         }
     }
 
+    /// Seconds since the last camera frame, or since the watchdog started.
+    private func captureAgeLocked(now: TimeInterval) -> TimeInterval {
+        lastCaptureUptime == 0 ? now - livenessStartedUptime : now - lastCaptureUptime
+    }
+
+    private func captureIsLive() -> Bool {
+        healthLock.lock()
+        defer { healthLock.unlock() }
+        return captureAgeLocked(now: ProcessInfo.processInfo.systemUptime) < CaptureStallPolicy.stallSeconds
+    }
+
     private func evaluateLiveness() {
         dispatchPrecondition(condition: .onQueue(sessionQueue))
         guard isConfigured, !stopped, appIsActive else { return }
         let now = ProcessInfo.processInfo.systemUptime
         healthLock.lock()
-        let captureAge = lastCaptureUptime == 0 ? now - livenessStartedUptime : now - lastCaptureUptime
-        let shouldReportCaptureStall = captureAge >= 3 && !captureStalledReported
+        let captureAge = captureAgeLocked(now: now)
+        let shouldReportCaptureStall = captureAge >= CaptureStallPolicy.stallSeconds && !captureStalledReported
         if shouldReportCaptureStall { captureStalledReported = true }
 
         let receiverActive = receiverState == .connected || receiverState == .sending
@@ -1550,8 +1599,16 @@ final class CameraStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         healthLock.unlock()
 
         if shouldReportCaptureStall {
-            updateStreamHealth(camera: "CAMERA stalled • no frame for 3s",
-                               event: "Camera feedback watchdog detected a stall")
+            let interrupted = session.isInterrupted
+            updateStreamHealth(camera: interrupted ? interruptionHealth : "CAMERA stalled • no frame for 3s")
+            report(interrupted ? "iOS holds the camera • waiting" : "Camera stalled • no frame for 3s")
+        }
+        if !recoveryScheduled,
+           stallPolicy.action(captureAge: captureAge, interrupted: session.isInterrupted, now: now) == .restart {
+            report("Camera delivers no frames • restarting it")
+            // A running session without frames needs a real stop and start.
+            session.stopRunning()
+            recoverSession(reason: "Camera restarted • waiting for first frame")
         }
         if shouldReportReceiverStall {
             updateStreamHealth(usb: "USB stalled • PC receiver not receiving video",
@@ -1632,6 +1689,13 @@ final class CameraStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         receiverWantsVideo = wanted
         // The encoder may have idled for minutes: resume on an IDR.
         if changed && wanted { forceNextKeyFrame = true }
+        if changed {
+            let now = ProcessInfo.processInfo.systemUptime
+            if wanted, let pausedAt = videoPausedUptime, now - pausedAt >= Self.encoderStaleAfterSeconds {
+                encoderIsStale = true
+            }
+            videoPausedUptime = wanted ? nil : now
+        }
         encoderStateLock.unlock()
         guard changed else { return }
         // HEVC fps is an average since the first encoded frame; restart it so
@@ -1686,6 +1750,7 @@ final class CameraStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         defer { encoderStateLock.unlock() }
         guard encoderGeneration == generation else { return false }
         encoder = newEncoder
+        encoderIsStale = false
         encoderWidth = width
         encoderHeight = height
         encoderSetupFailed = false
@@ -1788,9 +1853,10 @@ final class CameraStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
             self.recoveryAttempt = 0
             // Control Center, notifications, Siri and the USB "Trust" alert make the
             // app inactive without stopping capture. Keep a healthy pipeline as is.
+            // Running is not enough: a session without frames is not healthy.
             if self.isConfigured, !self.stopped,
                self.session.isRunning, !self.session.isInterrupted,
-               !self.isEncoderSetupFailed() {
+               self.captureIsLive(), !self.isEncoderSetupFailed() {
                 self.startLivenessWatchdog()
                 if self.activeEncoder() == nil {
                     // Rebuilt lazily on the next frame with a forced IDR.
@@ -1810,12 +1876,29 @@ final class CameraStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         }
     }
 
-    private func handleSessionInterruption() {
+    private func handleSessionInterruption(_ notification: Notification) {
+        let reason = (notification.userInfo?[AVCaptureSessionInterruptionReasonKey] as? Int)
+            .flatMap { AVCaptureSession.InterruptionReason(rawValue: $0) }
         sessionQueue.async { [weak self] in
             guard let self, self.isConfigured, !self.stopped else { return }
-            self.updateStreamHealth(camera: "CAMERA interrupted • recovering",
-                                    event: "Camera interrupted")
-            self.invalidateEncoder(reason: "Camera interrupted")
+            let event: String
+            switch reason {
+            case .videoDeviceNotAvailableDueToSystemPressure:
+                self.interruptionHealth = "CAMERA paused by iOS • phone too hot"
+                event = "Phone too hot: iOS paused the camera • it resumes when the phone cools down"
+            case .videoDeviceInUseByAnotherClient:
+                self.interruptionHealth = "CAMERA interrupted • used by another app"
+                event = "Camera used by another app"
+            default:
+                self.interruptionHealth = "CAMERA interrupted • recovering"
+                event = "Camera interrupted"
+            }
+            // The next frame then says that the camera is back.
+            self.healthLock.lock()
+            self.captureStalledReported = true
+            self.healthLock.unlock()
+            self.updateStreamHealth(camera: self.interruptionHealth, event: event)
+            self.invalidateEncoder(reason: event)
         }
     }
 
@@ -1834,7 +1917,10 @@ final class CameraStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
 
     private func handleSessionStopped() {
         sessionQueue.async { [weak self] in
-            guard let self, self.isConfigured, !self.stopped else { return }
+            // Running again: the stop was a restart that is already done.
+            guard let self, self.isConfigured, !self.stopped, !self.session.isRunning else { return }
+            // Interrupted: iOS holds the camera and the watchdog takes over after it.
+            guard !self.session.isInterrupted else { return }
             self.updateStreamHealth(camera: "CAMERA stopped • recovering",
                                     event: "Camera stopped unexpectedly")
             self.invalidateEncoder(reason: "Camera stopped unexpectedly")
@@ -1894,6 +1980,15 @@ final class CameraStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     private func recoverSession(reason: String) {
         dispatchPrecondition(condition: .onQueue(sessionQueue))
         guard appIsActive, isConfigured, !stopped, let device = videoDevice else { return }
+        if session.isInterrupted {
+            // Nothing can recover while iOS holds the camera. Ask for it, say so,
+            // and let InterruptionEnded or the watchdog finish the job.
+            startLivenessWatchdog()
+            invalidateEncoder(reason: nil)
+            if !session.isRunning { session.startRunning() }
+            updateStreamHealth(camera: interruptionHealth, event: "Waiting for iOS to release the camera")
+            return
+        }
         updateStreamHealth(camera: "CAMERA recovering • waiting for first frame",
                            event: reason)
         session.beginConfiguration()
@@ -1910,8 +2005,9 @@ final class CameraStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
             scheduleRecoveryOnSessionQueue(reason: "Camera start recovery")
             return
         }
+        stallPolicy.sessionStarted(now: ProcessInfo.processInfo.systemUptime)
         refreshActiveFormatTelemetry(device)
-        sender.resetForDiscontinuity(reason: "Camera recovered • waiting for keyframe")
+        sender.resetForDiscontinuity(reason: "Camera restarted • waiting for keyframe")
         publishCinematicControls()
         startLivenessWatchdog()
         requestKeyFrame()
@@ -1935,7 +2031,7 @@ final class CameraStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
             guard let self else { return }
             self.recoveryScheduled = false
             guard self.appIsActive, self.isConfigured, !self.stopped else { return }
-            self.recoverSession(reason: "\(reason) recovered")
+            self.recoverSession(reason: "\(reason) • waiting for first frame")
         }
     }
 }

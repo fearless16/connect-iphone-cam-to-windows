@@ -87,6 +87,16 @@ grep -q '#include "transport_failover.h"' "$receiver"
 grep -q 'failover.Next(nowMs(), standby && !standby->Host().empty())' "$receiver"
 grep -q 'failover.OnSessionEnded(transport, nowMs(), session.frames, session.stalled);' "$receiver"
 grep -q 'if (autoWifiFallback) standby.emplace();' "$receiver"
+# The default mode never searches the network on the connect loop: a search
+# takes seconds in which USB could be back. --wifi (no standby) still does.
+grep -q 'if (fd == INVALID_SOCKET) standby->RefreshNow();' "$receiver"
+grep -q '!refreshNow_.exchange(false)' "$receiver"
+awk '
+  /if \(wifiAttempt && standby\) \{/ { in_auto = 1 }
+  in_auto && /\} else \{/ { ended = 1; exit }
+  in_auto && /discover_iphone_wifi_host/ { exit }
+  END { exit !ended }
+' "$receiver"
 grep -q '} else if (autoWifiFallback && !failover.OnAttemptFailed(transport)) {' "$receiver"
 grep -q '(autoWifiFallback && transport == transport_failover::Transport::WiFi)' "$receiver"
 grep -q 'start_crash_report_fetch(target, overNetwork);' "$receiver"

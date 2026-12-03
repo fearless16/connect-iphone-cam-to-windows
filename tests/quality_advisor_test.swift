@@ -84,6 +84,19 @@ struct QualityAdvisorTests {
         expect(advise(&advisor, full: true, calm, at: 58) == nil, "28 s after the restart is still too early")
         expect(advise(&advisor, full: true, calm, at: 60) != nil, "30 s after the restart advises up")
 
+        // A reconnect forgets the evidence but not the 60 s pause: a link that
+        // reconnects every 4 s must not repeat the advice every time.
+        advisor = PresetAdvisor()
+        expect(advise(&advisor, index: 1, full: true, window(thermal: .serious), at: 0) != nil, "first hot advice")
+        for now in stride(from: 4.0, to: 60.0, by: 4.0) {
+            advisor.reset()
+            expect(advise(&advisor, index: 1, full: true, window(thermal: .serious), at: now) == nil,
+                   "a reconnect must not shorten the 60 s pause (t=\(now))")
+        }
+        advisor.reset()
+        expect(advise(&advisor, index: 1, full: true, window(thermal: .serious), at: 60) != nil,
+               "advice is allowed again after 60 s")
+
         // Hot phone: down advice, and never up-advice, whatever else is true.
         advisor = PresetAdvisor()
         expect(advise(&advisor, index: 1, full: true, window(thermal: .serious), at: 0)

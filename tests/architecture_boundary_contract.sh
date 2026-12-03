@@ -62,6 +62,7 @@ only_imports R-ARCH-4 ios/LengthPrefixedHEVC.swift Foundation CoreMedia
 only_imports R-ARCH-4 ios/QualityAdvisor.swift Foundation
 only_imports R-ARCH-4 ios/CrashReportStore.swift Foundation
 only_imports R-ARCH-4 ios/BackgroundOptions.swift Foundation
+only_imports R-ARCH-4 ios/CaptureStallPolicy.swift Foundation
 # T5.12: the background effect draws pictures only. No camera, encoder, UI or network.
 only_imports R-ARCH-3 ios/BackgroundEffect.swift CoreImage CoreVideo Foundation Vision os
 if grep -Eq 'StreamPreset|CameraStreamer|bitRate|activeFormat' ios/BackgroundEffect.swift ios/BackgroundOptions.swift; then

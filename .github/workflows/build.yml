@@ -91,6 +91,14 @@ jobs:
             -o /tmp/background_options_test
           /tmp/background_options_test
 
+      - name: Test camera stall rules
+        run: |
+          xcrun swiftc -swift-version 5 \
+            ios/CaptureStallPolicy.swift \
+            tests/capture_stall_policy_test.swift \
+            -o /tmp/capture_stall_policy_test
+          /tmp/capture_stall_policy_test
+
       - name: Test StreamSender over real sockets
         run: |
           # Top-level test code is only legal in a file named main.swift.

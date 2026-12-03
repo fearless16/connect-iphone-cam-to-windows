@@ -64,6 +64,23 @@ int main() {
         p.OnSessionEnded(Transport::WiFi, 8'000, 5'000, true);
         assert(p.Next(8'250, true) == Transport::Usb);
     }
+    {   // USB rests, but Wi-Fi connects and carries nothing: USB at once, not
+        // 15 dead Wi-Fi sessions in a row. If USB is dead too, they alternate.
+        Policy p;
+        p.OnSessionEnded(Transport::Usb, 4'000, 0, false);
+        assert(p.Next(4'250, true) == Transport::WiFi);
+        p.OnSessionEnded(Transport::WiFi, 8'250, 0, false);
+        assert(p.Next(8'500, true) == Transport::Usb);
+        p.OnSessionEnded(Transport::Usb, 12'500, 0, true);
+        assert(p.Next(12'750, true) == Transport::WiFi);
+    }
+    {   // Wi-Fi goes silent mid-stream while USB rests: USB at once.
+        Policy p;
+        p.OnSessionEnded(Transport::Usb, 0, 5'000, true);
+        assert(p.Next(250, true) == Transport::WiFi);
+        p.OnSessionEnded(Transport::WiFi, 20'000, 900, true);
+        assert(p.Next(20'250, true) == Transport::Usb);
+    }
     {   // No Wi-Fi standby: never rest USB, only search Wi-Fi after USB failed.
         Policy p;
         p.OnSessionEnded(Transport::Usb, 0, 0, true);

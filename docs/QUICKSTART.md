@@ -140,11 +140,20 @@ stays the plain camera; look at OBS to see the result.
   source → **Filters → Effect Filters → + → Chroma Key** (Key Color Type: Green).
   Put any image or scene below the camera source.
 
-For the first frames, and whenever the person cannot be detected for half a
-second, the whole picture is blurred (or green): the room is never shown by
-accident. If the effect itself keeps failing for about a second it turns off, says
-so on the phone, and the stream stays live.
-It costs phone GPU time and heat, so watch `THERMAL` on a long 4K60 stream.
+Whenever the person cannot be detected for half a second, the whole picture is
+blurred (or green): the room is never shown by accident. When the PC connects, the
+video waits up to half a second for the first detection instead. If the effect
+itself keeps failing for about a second, the picture goes black, the phone says so,
+and the background comes back when it works again; turn it off to show the room.
+`DROPS background` counts frames left out because their background was not ready.
+It costs phone GPU time and heat, so watch `THERMAL` on a long 4K60 stream. A hot
+phone detects the person less often (edges follow fast moves a little later); the
+camera quality is never lowered for it.
+
+If the phone gets too hot, iOS itself pauses the camera: the phone shows
+`CAMERA paused by iOS • phone too hot`. Only cooling helps; the video comes back by
+itself. A camera that runs but delivers no frames is restarted by the app after
+about 4 s.
 
 ---
 
@@ -164,7 +173,8 @@ cable is not practical.
    **check for that line before you go live.** `Wi-Fi standby: no iPhone on Wi-Fi`
    means a USB failure would stop the video. A USB link that goes silent,
    carries no video, or is lost twice within a minute is rested for a minute:
-   while the Wi-Fi standby is ready, Wi-Fi is tried first.
+   while the Wi-Fi standby is ready, Wi-Fi is tried first. If Wi-Fi then goes
+   silent or carries no video, USB is tried again at once.
    A running Wi-Fi session is not moved back to USB; the next reconnect after
    that minute tries USB first again.
    `receiver.exe --wifi` uses Wi-Fi only, and `receiver.exe --usb-only` never
