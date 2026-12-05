@@ -6,8 +6,8 @@ task needs them.
 ## Purpose
 
 This repo streams an iPhone's rear camera at **4K60 HEVC over USB** to Windows.
-`receiver.exe` relays the stream to **OBS** over loopback UDP. The product is
-one supported path. Everything else is archived research code.
+`receiver.exe` relays the stream to **OBS** over loopback UDP. An optional OBS
+source plugin can read the decoded frames straight from the GPU instead.
 
 ```
 iPhone app (ios/)                                   Windows (windows/receiver.cpp)
@@ -47,11 +47,10 @@ workflow below.
 | `ios/CrashReportService.swift` | MetricKit crash capture; serves the report once on port 12347 (never the video path) | `CrashReportStore`, MetricKit, Network | Supported |
 | `windows/receiver.cpp` | USB host discovery, TCP, header validation, OBS relay, crash-report fetch, `--gpu-ring` GPU ring producer | protocol, `relay_*.h`, `hevc_access_unit.h`, FFmpeg, usbmuxd, Winsock | Supported |
 | `windows/relay_timestamp.h`, `relay_recovery.h`, `hevc_access_unit.h`, `hevc_sps.h`, `stream_timing.h`, `wifi_discovery.h`, `crash_report.h`, `obs_tcp_flow.h`, `obs_decoder_cap.h`, `gpu_ring_reader.h`, `gpu_ring_publish_gate.h`, `transport_failover.h` | Pure relay logic (clock, recovery gate, join-point detection, arrival timing stats, Bonjour result validation, crash-report header parsing, OBS TCP send queue and flow control, OBS decoder thread cap timing, GPU ring slot draining and re-attach, GPU ring frame-size gate and retry, USB/Wi-Fi failover policy) | C++ std only | Supported |
-| `windows/gpu_frame_publisher.*` | D3D11 GPU ring producer (`--gpu-ring` only) | `gpu_ring_publish_gate.h`, `gpu_control_mapping.h`, `mf_virtual_camera/gpu_frame_transport.h` (D1) | Supported (read by the OBS GPU source) |
-| `windows/obs_gpu_source/` | OBS source plugin "iPhone 4K60 (GPU)": shows the newest `--gpu-ring` frame straight from the GPU, no Media Source | libobs (pinned headers, `libobs_imports.def`), D3D11, `gpu_ring_reader.h`, `gpu_frame_transport.h` (D1) | Supported (optional, lowest latency) |
+| `windows/gpu_frame_transport.h` | GPU ring shared-memory layout, shared by the `--gpu-ring` producer and the OBS GPU source | `<windows.h>`, C++ std | Supported |
+| `windows/gpu_frame_publisher.*` | D3D11 GPU ring producer (`--gpu-ring` only) | `gpu_ring_publish_gate.h`, `gpu_control_mapping.h`, `gpu_frame_transport.h` | Supported (read by the OBS GPU source) |
+| `windows/obs_gpu_source/` | OBS source plugin "iPhone 4K60 (GPU)": shows the newest `--gpu-ring` frame straight from the GPU, no Media Source | libobs (pinned headers, `libobs_imports.def`), D3D11, `gpu_ring_reader.h`, `gpu_frame_transport.h` | Supported (optional, lowest latency) |
 | `scripts/windows/` | Apple USB watchdog: keeps Apple's USB service running and replugs a lost iPhone in software | PowerShell, Apple Devices | Supported (PC setup helper) |
-| `windows/virtual_camera.cpp`, `directshow_compat*.h`, `frame_store.h`, `iphonecamera.def`, `windows/mf_virtual_camera/` | DirectShow / Media Foundation virtual camera | — | **Archived: do not build or extend** |
-| `third_party/VCamSample/` | Vendored reference sample | — | **Never edit** |
 | `tests/` | `*_test.{cpp,swift}` runtime tests; `*_contract.sh` source contracts | product sources | — |
 | `.github/workflows/build.yml` | CI: unsigned IPA (macOS) + `receiver.exe` and the OBS GPU source plugin (MSYS2) | — | Authoritative build |
 
@@ -119,7 +118,7 @@ Docs-only or question-only tasks don't need the full workflow. Still cite eviden
 - The receiver validates every header before allocating, and never exits on stream failure (R-ENG-INPUT, R-ENG-ERR).
 - No per-frame disk I/O, per-frame logging, or unbounded queues on the 4K60 path (R-ENG-PERF).
 - The OBS relay is loopback-only; no new network exposure (R-ENG-SEC).
-- Archived code and `third_party/` are untouched (R-ARCH-6, R-ARCH-7).
+- The removed virtual-camera prototype stays removed, and no third-party code is vendored (R-ARCH-6, R-ARCH-7).
 - Never weaken or delete a contract assertion just to make a check pass (R-ENG-TEST).
 
 ## Working efficiently
@@ -127,5 +126,5 @@ Docs-only or question-only tasks don't need the full workflow. Still cite eviden
 - Read this file, then only the skill for the current step. Don't preload all skills.
 - `CameraStreamer.swift` (~1,690 lines) and `receiver.cpp` (~1,180 lines) are large. Grep for the
   symbol, then read a bounded range. Don't read them whole.
-- Skip `third_party/`, `assets/`, `*.xcassets`, `project.pbxproj` (unless you are adding files to Xcode), and archived code.
+- Skip `assets/`, `*.xcassets`, and `project.pbxproj` (unless you are adding files to Xcode).
 - Reuse context you already gathered. Don't re-read files you just edited.

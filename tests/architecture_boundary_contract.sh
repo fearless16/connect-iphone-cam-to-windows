@@ -80,27 +80,25 @@ for header in windows/relay_timestamp.h windows/relay_recovery.h windows/hevc_ac
   done
 done
 
-# R-ARCH-5: the supported receiver does not depend on archived prototypes.
-# gpu_frame_transport.h is the single, documented exception (technical debt).
+# R-ARCH-5: the supported receiver depends only on supported code. The GPU ring
+# layout is windows/gpu_frame_transport.h; no header of the removed
+# virtual-camera prototype may come back as a dependency.
 for source in windows/receiver.cpp windows/gpu_frame_publisher.cpp windows/gpu_frame_publisher.h; do
   for inc in $(includes "$source"); do
     case "$inc" in
-      *directshow_compat*|*frame_store.h*|*streams.h*|*camera_contract.h*|*gpu_frame_consumer.h*)
-        fail R-ARCH-5 "$source includes archived prototype header $inc" ;;
-      \"mf_virtual_camera/gpu_frame_transport.h\") ;;
-      *mf_virtual_camera/*)
-        fail R-ARCH-5 "$source includes $inc; only mf_virtual_camera/gpu_frame_transport.h is allowed" ;;
+      *directshow_compat*|*frame_store.h*|*streams.h*|*camera_contract.h*|*gpu_frame_consumer.h*|*mf_virtual_camera/*)
+        fail R-ARCH-5 "$source includes removed prototype header $inc" ;;
     esac
   done
 done
 # The OBS GPU source (windows/obs_gpu_source/) only reads the receiver's GPU
-# ring: from this repo it may include the pure ring rules and the D1 layout
+# ring: from this repo it may include the pure ring rules and the ring layout
 # header, and it never decodes, opens usbmux, or links receiver code.
 for source in windows/obs_gpu_source/*.cpp; do
   for inc in $(includes "$source"); do
     case "$inc" in
-      \"../gpu_ring_reader.h\"|\"../mf_virtual_camera/gpu_frame_transport.h\") ;;
-      \"*) fail R-ARCH-5 "$source includes $inc; the OBS GPU source may include only ../gpu_ring_reader.h and ../mf_virtual_camera/gpu_frame_transport.h from this repo" ;;
+      \"../gpu_ring_reader.h\"|\"../gpu_frame_transport.h\") ;;
+      \"*) fail R-ARCH-5 "$source includes $inc; the OBS GPU source may include only ../gpu_ring_reader.h and ../gpu_frame_transport.h from this repo" ;;
       \<libav*|\<usbmuxd*|\<winsock*|\<ws2*)
         fail R-ARCH-5 "$source includes $inc; the OBS GPU source reads the ring only" ;;
     esac
@@ -112,17 +110,23 @@ for source in windows/receiver.cpp windows/gpu_frame_publisher.cpp windows/gpu_f
   fi
 done
 
-# R-ARCH-6: archived prototypes are not built by default or in CI.
-tr -d '\r' < windows/CMakeLists.txt | grep -q 'option(BUILD_DIRECTSHOW_PROTOTYPE .* OFF)' ||
-  fail R-ARCH-6 "windows/CMakeLists.txt must keep BUILD_DIRECTSHOW_PROTOTYPE defaulted OFF"
-for legacy in windows/virtual_camera.cpp windows/mf_virtual_camera/controller.cpp \
-              windows/mf_virtual_camera/gpu_frame_consumer.cpp; do
-  if grep -q "$legacy" .github/workflows/build.yml; then
-    fail R-ARCH-6 "CI builds archived prototype source $legacy"
+# R-ARCH-6: the virtual-camera prototype was removed. It stays removed: none of
+# its files exist, and no build file or CI step names it.
+for legacy in windows/virtual_camera.cpp windows/directshow_compat.h \
+              windows/directshow_compat_cleanup.h windows/frame_store.h \
+              windows/iphonecamera.def windows/mf_virtual_camera; do
+  [ ! -e "$legacy" ] || fail R-ARCH-6 "removed prototype $legacy is back; reviving it needs approval"
+done
+for build_file in windows/CMakeLists.txt .github/workflows/build.yml scripts/check.sh \
+                  scripts/build_receiver_msys2.sh; do
+  if grep -Eq 'BUILD_DIRECTSHOW_PROTOTYPE|virtual_camera|iphonecamera\.def' "$build_file"; then
+    fail R-ARCH-6 "$build_file references the removed virtual-camera prototype"
   fi
 done
 
-# R-ARCH-7: third_party/ is vendored reference material, never part of a build.
+# R-ARCH-7: the repo vendors no third-party source. Vendoring code again is a
+# human decision, so third_party/ does not exist and nothing refers to it.
+[ ! -e third_party ] || fail R-ARCH-7 "third_party/ is back; vendored code needs approval"
 referrers=$(grep -rIl 'third_party' ios windows protocol shared scripts tests .github 2>/dev/null |
   grep -v 'tests/architecture_boundary_contract.sh' || true)
 [ -z "$referrers" ] ||

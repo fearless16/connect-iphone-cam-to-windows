@@ -2,8 +2,8 @@
 
 Use the receiver's supported HEVC relay mode. It keeps the iPhone's HEVC
 bitstream compressed through the USB receiver and lets OBS perform hardware
-decode on the selected GPU. It does not use the Windows Camera Frame Server,
-`regsvr32`, or the deprecated virtual-camera artifact.
+decode on the selected GPU. It does not use the Windows Camera Frame Server or
+`regsvr32`.
 
 1. Start the iPhone app and leave it open in the foreground.
 2. Double-click `receiver.exe` (OBS relay is the default). For the lowest

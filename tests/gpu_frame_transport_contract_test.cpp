@@ -1,4 +1,4 @@
-#include "../windows/mf_virtual_camera/gpu_frame_transport.h"
+#include "../windows/gpu_frame_transport.h"
 
 int main() {
     using namespace iphone_camera::gpu_transport;

@@ -21,7 +21,7 @@ machine-enforced instead of written down.
 | `tests/architecture_boundary_contract.sh` | R-ARCH-1..7 dependency direction | check.sh, CI (Windows job) |
 | `tests/protocol_parity_contract.sh` | C header ↔ Swift mirror ↔ port parity | check.sh, CI |
 | `tests/test_registry_contract.sh` | Every test runs in CI **and** check.sh; shell hygiene (no bare `! grep`: `set -e` ignores it, so write "must not contain" checks with `forbid` or `if … then exit 1`); no `NDEBUG` | check.sh, CI |
-| `tests/windows_ci_contract.sh` | CI composition; archived prototypes stay out of CI | check.sh, CI |
+| `tests/windows_ci_contract.sh` | CI composition; the removed virtual camera stays out of CI | check.sh, CI |
 | `tests/*_source_contract.sh`, `*_contract.sh` | Platform-bound behavior pinned by identifiers | check.sh, CI |
 | `tests/*_test.cpp` | Protocol, relay clock, recovery gate, HEVC join-point logic | CI; check.sh if g++/clang++ |
 | `tests/*_test.swift` | Annex-B conversion, CMBlockBuffer, Swift header golden vector | CI (macOS); check.sh if Xcode |
@@ -57,8 +57,6 @@ machine-enforced instead of written down.
    `test_registry_contract.sh` fails until both are done.
 4. Prove the gate can fail. Apply a deliberate violation in a scratch copy, not in the
    working tree, and confirm a FAIL with a clear message. Then confirm the clean tree passes.
-5. A test for an archived prototype goes in the `archived` list of `test_registry_contract.sh`,
-   with a reason, and never into CI.
 
 ## Constraints
 - Never suppress, skip, or weaken a check to get green.

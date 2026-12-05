@@ -67,7 +67,7 @@ HRESULT GpuFramePublisher::Initialize(const AVFrame* frame, uint64_t source_time
     decoder_texture->GetDesc(&source_desc);
     // HEVC decoder surfaces are coded-size aligned (for example 4096x2176
     // for a visible 3840x2160 frame). Advertise/copy the visible frame, not
-    // that padded allocation, otherwise the virtual camera rejects 4K input.
+    // that padded allocation, otherwise the OBS GPU source rejects 4K input.
     if (frame->width != 3840 || frame->height != 2160 || source_desc.Format != DXGI_FORMAT_NV12) {
         fprintf(stderr, "ERROR: unsupported GPU frame: visible=%dx%d surface=%ux%u format=%u\n",
                 frame->width, frame->height, source_desc.Width, source_desc.Height,

@@ -142,10 +142,6 @@ final class CameraStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     private var pressureObservation: NSKeyValueObservation?
     // T5.9: the "too dark" scene status while a Cinematic preset runs. sessionQueue.
     private var cinematicSceneObservation: NSKeyValueObservation?
-    private var outputFile: FileHandle?
-    // Raw 4K60 HEVC recording consumes roughly 600 MB/min at the stream bitrate.
-    // Leave it off for live streaming; enable only while diagnosing encoding.
-    private let saveEncodedStream = false
     private let sender = StreamSender()
     // T6.1: hands the previous run's crash report to the PC once. Off the video path.
     private let crashReports = CrashReportService()
@@ -391,7 +387,6 @@ final class CameraStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
 
         session.commitConfiguration()
 
-        if saveEncodedStream { openOutputFile() }
         isConfigured = true
         stopped = false
         invalidateEncoder(reason: nil)
@@ -1039,7 +1034,6 @@ final class CameraStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         // again after Annex-B conversion, immediately before a packet enters
         // the sender queue, so an old orientation cannot cross the reconnect.
         guard isCurrentEncoderGeneration(generation) else { return }
-        if saveEncodedStream { outputFile?.write(annexB) }
         sender.send(frameNumber: nextEncodedFrameNumber(),
                     timestampUs: nextProtocolTimestampUs(),
                     codec: StreamCodec.hevc.rawValue,
@@ -1616,15 +1610,6 @@ final class CameraStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         }
     }
 
-    private func openOutputFile() {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("stream.h265")
-        try? FileManager.default.removeItem(at: url)
-        FileManager.default.createFile(atPath: url.path, contents: nil)
-        outputFile = try? FileHandle(forWritingTo: url)
-        Self.log.notice("OUTPUT: \(url.path, privacy: .public)")
-    }
-
     func stop() {
         endStreamHealth()
         sessionQueue.async { [weak self] in
@@ -1636,8 +1621,6 @@ final class CameraStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
             self.invalidateEncoder(reason: nil)
             self.sender.stop()
             self.crashReports.stop()
-            try? self.outputFile?.close()
-            self.outputFile = nil
         }
     }
 

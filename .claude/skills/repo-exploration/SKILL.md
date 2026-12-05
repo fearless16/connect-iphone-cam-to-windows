@@ -40,7 +40,7 @@ its callers, the pattern to reuse, and every test or contract that pins it.
 7. **Stop** when you can answer all four items in Purpose. More reading is waste.
 
 ## Constraints
-- Skip `third_party/`, `assets/`, `*.xcassets`, archived code (R-ARCH-6), and binary files.
+- Skip `assets/`, `*.xcassets`, and binary files.
 - Never read `CameraStreamer.swift` or `receiver.cpp` whole. Outline them, then read ranges.
 - Prefer Grep/Glob over shell `find`/`cat`. Use `head_limit` on broad searches.
 - Don't re-read content already in context.

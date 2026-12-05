@@ -26,11 +26,11 @@ packets and emits MPEG-TS over loopback UDP. End-to-end 4K60 still requires a
 
 **Ports:** TCP 12345 is the video stream (phone listens). TCP 12347 is the crash-report side channel (T6.1): the phone listens on it only while it holds an undelivered report, under the same USB-only / Wi-Fi opt-in rule as the stream. UDP 12346 on 127.0.0.1 is the OBS relay output (loopback only). With `--obs-tcp` (T2.6), the receiver instead listens on TCP 12346 on 127.0.0.1 for one OBS client. When OBS stops reading, it drops frames instead of queueing them (`windows/obs_tcp_flow.h`).
 
-## Legacy virtual camera
+## Removed virtual camera
 
-The old virtual-camera and DirectShow sources remain in the repository only as
-disabled research code. They are not built, registered, or supported. Do not
-use them for this single-user setup.
+An early DirectShow / Media Foundation virtual-camera prototype was removed on
+2026-12-06. OBS reads the stream through `receiver.exe` (Media Source) or the
+optional OBS GPU source.
 
 ## Protocol (see protocol/stream_protocol.h)
 21-byte little-endian header, then one Annex-B encoded frame:

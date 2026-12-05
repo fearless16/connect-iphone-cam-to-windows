@@ -31,7 +31,7 @@
 #include <media-io/video-io.h>
 
 #include "../gpu_ring_reader.h"
-#include "../mf_virtual_camera/gpu_frame_transport.h"
+#include "../gpu_frame_transport.h"
 
 OBS_DECLARE_MODULE()
 

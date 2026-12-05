@@ -53,8 +53,3 @@ only **download, sign + install**. This is the whole point of `.github/workflows
 - A **Windows PC** running OBS (you operate it, you just don't compile on it).
 - The **iPhone app actually running** when you stream.
 
-## Legacy virtual camera
-
-The repository retains old virtual-camera sources for research only. They are
-disabled and unsupported; do not register or use them. The supported path is
-always `receiver.exe` plus the OBS UDP Media Source.
