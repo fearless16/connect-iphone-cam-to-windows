@@ -42,13 +42,13 @@ forbid -q 'timestampUs - first_timestamp_us_' "$receiver"
 # The UDP muxer and timestamp clock must outlive individual iPhone TCP
 # sessions. Reopening them per session resets both MPEG-TS continuity counters
 # and OBS-facing timestamps.
-grep -q 'static void receive_session(SOCKET fd, ObsUdpRelay\* relay)' "$receiver"
+grep -q 'static SessionResult receive_session(SOCKET fd, ObsUdpRelay\* relay, bool failover)' "$receiver"
 # G5: arrival time is one continuous PC clock, so nothing restarts the relay
 # timeline per phone session (the per-session BeginSession rebase is gone).
 forbid -q 'relay->BeginSession()' "$receiver"
 forbid -q 'arrival_clock_ = ' "$receiver"
 [ "$(grep -c 'ObsUdpRelay relay;' "$receiver")" -eq 1 ]
-grep -q 'receive_session(fd, obsUdpRelay ? &relay : nullptr)' "$receiver"
+grep -q 'receive_session(fd, obsUdpRelay ? &relay : nullptr, autoWifiFallback)' "$receiver"
 
 # Winsock must remain initialized while ObsUdpRelay's destructor closes FFmpeg
 # UDP AVIO. A helper scope guarantees relay destruction before WSACleanup on

@@ -201,6 +201,41 @@ grep -q 'systemPressureState' "$source"
 grep -q 'thermalTelemetry' "$source"
 grep -q 'pressureTelemetry' "$source"
 
+# T5.12: the encoder gets the background frame, a skipped frame keeps a pending
+# forced keyframe, and choosing a background never touches quality or the link.
+grep -q 'imageBuffer: frame,' "$source"
+awk '
+  /func captureOutput\(/ { in_f = 1 }
+  in_f && /background\.process\(px/ { process_line = NR }
+  in_f && /consumeForcedKeyFrame\(\)/ { key_line = NR; exit }
+  END { exit !(process_line && key_line && process_line < key_line) }
+' "$source"
+# The background is drawn off the capture queue, in order and bounded. A frame
+# that waited for it is never encoded by a newer encoder, and a broken
+# compositor hides the picture instead of showing the room.
+effect="$(dirname "$source")/BackgroundEffect.swift"
+grep -q 'guard background.isActive else {' "$source"
+grep -q 'isCurrentEncoderGeneration(activeEncoder.generation) else { return }' "$source"
+grep -q 'pendingFrames < Self.maxPendingFrames' "$effect"
+grep -q 'renderQueue.async' "$effect"
+grep -q 'return broken ? blankFrame(like: frame) : nil' "$effect"
+forbid -q 'gate.setMode(.off)' "$effect"
+# Frames without a ready background are not HEVC drops.
+grep -q 'background %llu' "$source"
+# After a pause with no PC the encoder starts fresh.
+grep -q 'encoder != nil && (encoderIsStale ||' "$source"
+set_background_body=$(tr -d '\r' < "$source" | awk '
+  /func setBackground\(/ { in_f = 1 }
+  in_f { print }
+  in_f && /^    }$/ { exit }
+')
+printf '%s\n' "$set_background_body" | grep -q 'background.setMode(mode)'
+if printf '%s\n' "$set_background_body" |
+    grep -Eq 'setPreset|applyFormat|[bB]itRate|invalidateEncoder|resetForDiscontinuity|restartListening'; then
+  echo "setBackground must not change quality or the PC connection" >&2
+  exit 1
+fi
+
 # T2.2: phone latency telemetry (encode and queue latency).
 grep -q 'LATENCY encode' "$source"
 grep -q 'synchronizationClock' "$source"

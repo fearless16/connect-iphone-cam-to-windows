@@ -19,6 +19,9 @@
 		3A0000000000000000000009 /* CapabilityReport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A000000000000000000000B /* CapabilityReport.swift */; };
 		3A000000000000000000000A /* CrashReportStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A000000000000000000000C /* CrashReportStore.swift */; };
 		3A000000000000000000000B /* CrashReportService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A000000000000000000000D /* CrashReportService.swift */; };
+		3A000000000000000000000C /* BackgroundOptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A000000000000000000000E /* BackgroundOptions.swift */; };
+		3A000000000000000000000D /* BackgroundEffect.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A000000000000000000000F /* BackgroundEffect.swift */; };
+		3A000000000000000000000E /* CaptureStallPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A0000000000000000000010 /* CaptureStallPolicy.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -36,6 +39,9 @@
 		2A000000000000000000000B /* CapabilityReport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CapabilityReport.swift; sourceTree = "<group>"; };
 		2A000000000000000000000C /* CrashReportStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CrashReportStore.swift; sourceTree = "<group>"; };
 		2A000000000000000000000D /* CrashReportService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CrashReportService.swift; sourceTree = "<group>"; };
+		2A000000000000000000000E /* BackgroundOptions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundOptions.swift; sourceTree = "<group>"; };
+		2A000000000000000000000F /* BackgroundEffect.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundEffect.swift; sourceTree = "<group>"; };
+		2A0000000000000000000010 /* CaptureStallPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureStallPolicy.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -61,6 +67,9 @@
 				2A0000000000000000000009 /* QualityAdvisor.swift */,
 				2A000000000000000000000C /* CrashReportStore.swift */,
 				2A000000000000000000000D /* CrashReportService.swift */,
+				2A000000000000000000000E /* BackgroundOptions.swift */,
+				2A000000000000000000000F /* BackgroundEffect.swift */,
+				2A0000000000000000000010 /* CaptureStallPolicy.swift */,
 				2A0000000000000000000003 /* StreamHeader.swift */,
 				2A0000000000000000000004 /* Info.plist */,
 				2A0000000000000000000006 /* CameraViewController.swift */,
@@ -163,6 +172,9 @@
 				3A0000000000000000000007 /* QualityAdvisor.swift in Sources */,
 				3A000000000000000000000A /* CrashReportStore.swift in Sources */,
 				3A000000000000000000000B /* CrashReportService.swift in Sources */,
+				3A000000000000000000000C /* BackgroundOptions.swift in Sources */,
+				3A000000000000000000000D /* BackgroundEffect.swift in Sources */,
+				3A000000000000000000000E /* CaptureStallPolicy.swift in Sources */,
 				3A0000000000000000000003 /* StreamHeader.swift in Sources */,
 				3A0000000000000000000004 /* CameraViewController.swift in Sources */,
 			);

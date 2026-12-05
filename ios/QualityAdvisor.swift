@@ -119,6 +119,12 @@ struct PresetAdvisor {
     /// Fresh evidence is needed for the next recommendation.
     private mutating func issued(at now: TimeInterval) {
         lastAdviceAt = now
+        reset()
+    }
+
+    /// Forgets the evidence, for a new connection or preset. The pause between
+    /// two recommendations stays: a link that keeps reconnecting must not repeat it.
+    mutating func reset() {
         floorWindows = 0
         recentDrops.removeAll()
         calmSince = nil

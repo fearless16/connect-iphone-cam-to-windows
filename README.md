@@ -36,7 +36,6 @@ Read **`docs/QUICKSTART.md`** — it lists every click and command for both Mac 
 3. ✅ Receive + decode (Windows)
 4. ✅ `receiver.exe` relays USB HEVC to OBS over UDP (Media Source)
 5. ⏳ Stability test: 30+ min continuous stream
-6. ⏳ Vision person segmentation
-7. ⏳ Metal background blur / replace
-
-Background blur is intentionally deferred until the transport is stable.
+6. 🧪 Background blur / remove on the phone: Apple Vision person segmentation + Core Image
+   (T5.12, needs the device check). Independent of the quality preset; off by default.
+7. ⏳ Background picture replacement on the phone (today: Remove + OBS Chroma Key)

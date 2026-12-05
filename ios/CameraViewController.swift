@@ -16,6 +16,7 @@ final class CameraViewController: UIViewController {
     private var advisedPreset: StreamPreset?
     private let wifiSwitch = UISwitch()
     private let wifiRow = UIStackView()
+    private let backgroundControl = UISegmentedControl(items: BackgroundMode.allCases.map(\.title))
     private var didStart = false
     private var confirmedOutputOrientation: OutputOrientation = .landscape
     // T5.9: Cinematic controls, shown only while a Cinematic preset runs.
@@ -157,6 +158,15 @@ final class CameraViewController: UIViewController {
             adviceBanner.bottomAnchor.constraint(equalTo: capabilitiesButton.topAnchor, constant: -10),
         ])
         view.addSubview(wifiRow)
+        // T5.12: background of the stream (the preview stays the plain camera).
+        // Independent of the quality preset above it.
+        backgroundControl.selectedSegmentIndex = BackgroundMode.allCases.firstIndex(of: .stored) ?? 0
+        backgroundControl.selectedSegmentTintColor = .systemBlue
+        backgroundControl.backgroundColor = UIColor.black.withAlphaComponent(0.6)
+        backgroundControl.setTitleTextAttributes([.foregroundColor: UIColor.white], for: .normal)
+        backgroundControl.translatesAutoresizingMaskIntoConstraints = false
+        backgroundControl.addTarget(self, action: #selector(backgroundChanged), for: .valueChanged)
+        view.addSubview(backgroundControl)
         // T5.9: simulated aperture, applied through CameraStreamer only.
         apertureLabel.textColor = .white
         apertureLabel.font = .monospacedDigitSystemFont(ofSize: 15, weight: .semibold)
@@ -181,9 +191,13 @@ final class CameraViewController: UIViewController {
         cinematicNoteLabel.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(cinematicNoteLabel)
         NSLayoutConstraint.activate([
-            cinematicRow.topAnchor.constraint(equalTo: presetControl.bottomAnchor, constant: 8),
+            backgroundControl.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
+            backgroundControl.centerYAnchor.constraint(equalTo: wifiRow.centerYAnchor),
+            backgroundControl.trailingAnchor.constraint(lessThanOrEqualTo: wifiRow.leadingAnchor, constant: -8),
+            cinematicRow.topAnchor.constraint(equalTo: wifiRow.bottomAnchor, constant: 8),
             cinematicRow.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
-            cinematicRow.trailingAnchor.constraint(lessThanOrEqualTo: wifiRow.leadingAnchor, constant: -8),
+            cinematicRow.trailingAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.trailingAnchor,
+                                                   constant: -16),
             cinematicNoteLabel.topAnchor.constraint(equalTo: cinematicRow.bottomAnchor, constant: 6),
             cinematicNoteLabel.leadingAnchor.constraint(equalTo: cinematicRow.leadingAnchor),
         ])
@@ -227,6 +241,9 @@ final class CameraViewController: UIViewController {
             self.adviceBanner.isHidden = true
             self.advisedPreset = nil
             self.presetControl.selectedSegmentIndex = StreamPreset.allCases.firstIndex(of: preset) ?? 0
+        }
+        streamer.onBackgroundChanged = { [weak self] mode in
+            self?.backgroundControl.selectedSegmentIndex = BackgroundMode.allCases.firstIndex(of: mode) ?? 0
         }
         streamer.onAdvice = { [weak self] preset, reason in
             guard let self, preset != self.confirmedPreset else { return }
@@ -295,6 +312,12 @@ final class CameraViewController: UIViewController {
         // accepts the format; onPresetChanged moves it.
         presetControl.selectedSegmentIndex = StreamPreset.allCases.firstIndex(of: confirmedPreset) ?? 0
         streamer.setPreset(StreamPreset.allCases[index])
+    }
+
+    @objc private func backgroundChanged() {
+        let index = backgroundControl.selectedSegmentIndex
+        guard BackgroundMode.allCases.indices.contains(index) else { return }
+        streamer.setBackground(BackgroundMode.allCases[index])
     }
 
     @objc private func apertureChanged() {

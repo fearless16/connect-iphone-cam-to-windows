@@ -79,6 +79,16 @@ g++ -std=c++20 -O2 \
 ./build/gpu_ring_publish_gate_test.exe
 g++ -std=c++20 -O2 \
   -I"$root/windows" \
+  "$root/tests/transport_failover_test.cpp" \
+  -o build/transport_failover_test.exe
+./build/transport_failover_test.exe
+g++ -std=c++20 -O2 \
+  -I"$root/windows" \
+  "$root/tests/gpu_control_mapping_test.cpp" \
+  -o build/gpu_control_mapping_test.exe
+./build/gpu_control_mapping_test.exe
+g++ -std=c++20 -O2 \
+  -I"$root/windows" \
   "$root/tests/gpu_frame_transport_contract_test.cpp" \
   -o build/gpu_frame_transport_contract_test.exe
 ./build/gpu_frame_transport_contract_test.exe

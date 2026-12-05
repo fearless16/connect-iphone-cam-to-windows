@@ -218,6 +218,9 @@ void RefuseOnce(GpuSource& s, const gpu_ring::ProducerSession& published, const 
 // Opens the producer's four textures on OBS's device. Leaves s detached on any
 // failure; the next tick retries.
 void Attach(GpuSource& s, const gpu_ring::ProducerSession& published) {
+    // A reconnect replaces the ring: keep showing the last picture (it lives in
+    // tex_y/tex_uv, not in the ring) until the new session's first frame.
+    const bool keep_picture = s.have_frame;
     DropSlots(s);
     if (s.producer) CloseHandle(s.producer);
     s.producer = OpenProcess(PROCESS_DUP_HANDLE | SYNCHRONIZE, FALSE, published.pid);
@@ -281,6 +284,7 @@ void Attach(GpuSource& s, const gpu_ring::ProducerSession& published) {
     }
     s.session = published;
     s.attached = true;
+    s.have_frame = keep_picture;
     s.refused = {};
     // Frames already in the ring may be from long before OBS attached: hand
     // them back unshown and start with the next one the receiver publishes.

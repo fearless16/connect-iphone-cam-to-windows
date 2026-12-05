@@ -45,7 +45,7 @@ grep -q 'static SOCKET connect_to_device' "$receiver"
 grep -q 'CONNECTION_TYPE_USB' "$receiver"
 grep -q 'usbmuxd_device_list_free' "$receiver"
 grep -q 'static bool read_exact(SOCKET fd' "$receiver"
-grep -q 'const SOCKET fd = connect_to_device' "$receiver"
+grep -q 'fd = connect_to_device(target.c_str(), overNetwork);' "$receiver"
 grep -q -- '--obs-udp' "$receiver"
 grep -q -- '--gpu-ring' "$receiver"
 grep -q 'bool obsUdpRelay = true' "$receiver"
@@ -81,8 +81,24 @@ grep -q 'if (directHost != nullptr) wifiDiscover = false;' "$receiver"
 # Default mode: USB first, Wi-Fi discovery only when no USB iPhone answers.
 grep -q '"--usb-only"' "$receiver"
 grep -q 'const bool autoWifiFallback = !directTcp && !wifiDiscover && !usbOnly;' "$receiver"
-grep -q '} else if (autoWifiFallback && !wifiAttempt) {' "$receiver"
-grep -q 'const bool wifiAttempt = wifiDiscover || wifiFallbackNext;' "$receiver"
+# transport_failover.h decides the next transport; a resolved Wi-Fi address is
+# kept ready while USB streams, so the switch does not start with a search.
+grep -q '#include "transport_failover.h"' "$receiver"
+grep -q 'failover.Next(nowMs(), standby && !standby->Host().empty())' "$receiver"
+grep -q 'failover.OnSessionEnded(transport, nowMs(), session.frames, session.stalled);' "$receiver"
+grep -q 'if (autoWifiFallback) standby.emplace();' "$receiver"
+# The default mode never searches the network on the connect loop: a search
+# takes seconds in which USB could be back. --wifi (no standby) still does.
+grep -q 'if (fd == INVALID_SOCKET) standby->RefreshNow();' "$receiver"
+grep -q '!refreshNow_.exchange(false)' "$receiver"
+awk '
+  /if \(wifiAttempt && standby\) \{/ { in_auto = 1 }
+  in_auto && /\} else \{/ { ended = 1; exit }
+  in_auto && /discover_iphone_wifi_host/ { exit }
+  END { exit !ended }
+' "$receiver"
+grep -q '} else if (autoWifiFallback && !failover.OnAttemptFailed(transport)) {' "$receiver"
+grep -q '(autoWifiFallback && transport == transport_failover::Transport::WiFi)' "$receiver"
 grep -q 'start_crash_report_fetch(target, overNetwork);' "$receiver"
 grep -q 'timing.BeginSession()' "$receiver"
 grep -q 'timing.OnFrame(h.timestamp_us, arrivalUs)' "$receiver"
@@ -111,8 +127,18 @@ fi
 # header has its own, longer limit than the wait for the rest of a packet.
 grep -q 'kHeaderIdleTimeoutMs = 15' "$receiver"
 grep -q 'kPayloadTimeoutMs = 5' "$receiver"
-grep -q 'read_exact(fd, hdr.data(), STREAM_HEADER_SIZE, "stream header", kHeaderIdleTimeoutMs)' "$receiver"
-grep -q 'read_exact(fd, packet->data, h.frame_size, "video frame", kPayloadTimeoutMs)' "$receiver"
+# With a standby transport (default mode only) a silent link ends sooner, so a
+# dead USB link cannot hold the video for 15 s.
+grep -q 'kFailoverFirstFrameTimeoutMs = 4' "$receiver"
+grep -q 'kFailoverStallTimeoutMs = 2' "$receiver"
+grep -q 'const long headerTimeoutMs = !failover ? kHeaderIdleTimeoutMs' "$receiver"
+grep -q 'const long payloadTimeoutMs = failover ? kFailoverStallTimeoutMs : kPayloadTimeoutMs;' "$receiver"
+grep -q 'read_exact(fd, hdr.data(), STREAM_HEADER_SIZE, "stream header", headerTimeoutMs,' "$receiver"
+grep -q 'read_exact(fd, packet->data, h.frame_size, "video frame", payloadTimeoutMs, &result.stalled)' "$receiver"
+# The GPU ring must come back after a reconnect while OBS holds the mapping.
+publisher="$(dirname "$receiver")/gpu_frame_publisher.cpp"
+grep -q 'OpenOrCreateControlMapping' "$publisher"
+forbid -q 'CreateFileMappingW' "$publisher"
 # The wire accepts H264 in the header, but this receiver only relays HEVC.
 grep -q 'h.codec != STREAM_CODEC_HEVC' "$receiver"
 grep -q 'unsupported stream codec' "$receiver"
@@ -127,3 +153,5 @@ grep -q 'while (!g_stopRequested.load())' "$receiver"
 # T5.5: the relay announces the size from the SPS, not a fixed 4K.
 grep -q 'HevcAccessUnitDimensions' "$receiver"
 if grep -q 'codecpar->width = 3840' "$receiver"; then echo "relay must use the SPS size" >&2; exit 1; fi
+# A dead Apple USB service must not hold the switch to Wi-Fi for about 5 s.
+grep -q 'usbmuxd_answers() ? usbmuxd_get_device_list' "$receiver"

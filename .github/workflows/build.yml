@@ -83,6 +83,22 @@ jobs:
           sh tests/crash_report_source_contract.sh \
             ios/CrashReportService.swift ios/CameraStreamer.swift windows/receiver.cpp
 
+      - name: Test background effect rules
+        run: |
+          xcrun swiftc -swift-version 5 \
+            ios/BackgroundOptions.swift \
+            tests/background_options_test.swift \
+            -o /tmp/background_options_test
+          /tmp/background_options_test
+
+      - name: Test camera stall rules
+        run: |
+          xcrun swiftc -swift-version 5 \
+            ios/CaptureStallPolicy.swift \
+            tests/capture_stall_policy_test.swift \
+            -o /tmp/capture_stall_policy_test
+          /tmp/capture_stall_policy_test
+
       - name: Test StreamSender over real sockets
         run: |
           # Top-level test code is only legal in a file named main.swift.
@@ -240,6 +256,16 @@ jobs:
             "${{ github.workspace }}/tests/gpu_ring_publish_gate_test.cpp" \
             -o gpu_ring_publish_gate_test.exe
           ./gpu_ring_publish_gate_test.exe
+          g++ -std=c++20 -O2 \
+            -I"${{ github.workspace }}/windows" \
+            "${{ github.workspace }}/tests/transport_failover_test.cpp" \
+            -o transport_failover_test.exe
+          ./transport_failover_test.exe
+          g++ -std=c++20 -O2 \
+            -I"${{ github.workspace }}/windows" \
+            "${{ github.workspace }}/tests/gpu_control_mapping_test.cpp" \
+            -o gpu_control_mapping_test.exe
+          ./gpu_control_mapping_test.exe
           # --gpu-ring writes this control-block layout and the OBS GPU source reads it.
           g++ -std=c++20 -O2 \
             -I"${{ github.workspace }}/windows" \

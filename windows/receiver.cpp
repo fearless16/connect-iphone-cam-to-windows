@@ -21,6 +21,7 @@
 #include <cwchar>
 #include <cstdlib>
 #include <mutex>
+#include <optional>
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <iphlpapi.h>
@@ -36,6 +37,7 @@
 #include "relay_recovery.h"
 #include "relay_timestamp.h"
 #include "stream_timing.h"
+#include "transport_failover.h"
 #include "wifi_discovery.h"
 
 #include "stream_protocol.h"   // from ../protocol
@@ -803,15 +805,16 @@ static bool bind_iphone_usb_interface(SOCKET socket, const char* host) {
 }
 
 static constexpr long kConnectTimeoutMs = 2'000;
+static constexpr long kUsbmuxdProbeTimeoutMs = 300;
 
-static bool finish_nonblocking_connect(SOCKET socket) {
+static bool finish_nonblocking_connect(SOCKET socket, long timeoutMs = kConnectTimeoutMs) {
     fd_set writable{};
     fd_set exceptional{};
     FD_SET(socket, &writable);
     FD_SET(socket, &exceptional);
     timeval timeout{};
-    timeout.tv_sec = kConnectTimeoutMs / 1'000;
-    timeout.tv_usec = (kConnectTimeoutMs % 1'000) * 1'000;
+    timeout.tv_sec = timeoutMs / 1'000;
+    timeout.tv_usec = (timeoutMs % 1'000) * 1'000;
     const int selected = select(0, nullptr, &writable, &exceptional, &timeout);
     if (selected <= 0) return false;
 
@@ -893,6 +896,28 @@ static std::string discover_iphone_usb_host() {
     return {};
 }
 
+// False when Apple's USB service is down. libusbmuxd spends about 5 s finding
+// that out; a loopback connect that is going to work finishes at once.
+static bool usbmuxd_answers() {
+    const char* custom = std::getenv("USBMUXD_SOCKET_ADDRESS");
+    if (custom && *custom) return true;  // not the default endpoint: let libusbmuxd decide
+    const SOCKET probe = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (probe == INVALID_SOCKET) return true;
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_port = htons(27015);
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    u_long nonBlocking = 1;
+    bool answers = true;
+    if (ioctlsocket(probe, FIONBIO, &nonBlocking) == 0 &&
+        ::connect(probe, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) != 0) {
+        answers = WSAGetLastError() == WSAEWOULDBLOCK &&
+            finish_nonblocking_connect(probe, kUsbmuxdProbeTimeoutMs);
+    }
+    closesocket(probe);
+    return answers;
+}
+
 static SOCKET connect_to_device(const char* host, bool directTcp) {
     if (directTcp) {
         if (*host == '\0') return INVALID_SOCKET;  // Wi-Fi discovery found nothing
@@ -905,7 +930,7 @@ static SOCKET connect_to_device(const char* host, bool directTcp) {
     // Native Apple Mobile Device Service/usbmux is the preferred USB path.
     // It does not rely on iPhone Personal Hotspot exposing an inbound port.
     usbmuxd_device_info_t *list = nullptr;
-    const int count = usbmuxd_get_device_list(&list);
+    const int count = usbmuxd_answers() ? usbmuxd_get_device_list(&list) : 0;
     // With several Apple devices on USB, IPHONE_CAMERA_UDID picks one; without
     // it the first USB device is used and the others are listed once.
     const char* wantedUdid = std::getenv("IPHONE_CAMERA_UDID");
@@ -962,11 +987,17 @@ static SOCKET connect_to_device(const char* host, bool directTcp) {
 // yet) must not be treated like a stalled mid-packet transfer.
 static constexpr long kHeaderIdleTimeoutMs = 15'000;
 static constexpr long kPayloadTimeoutMs = 5'000;
+// With a standby transport (default mode) a silent link costs live video, and
+// reconnecting to a phone that is merely idle costs nothing. The phone sends a
+// frame every 17-33 ms while it streams.
+static constexpr long kFailoverFirstFrameTimeoutMs = 4'000;
+static constexpr long kFailoverStallTimeoutMs = 2'000;
 // Longest single select(); keeps Ctrl+C responsive without busy-waiting.
 static constexpr long kWaitSliceMs = 250;
 
 // Blocking read-until-full with a deadline and a stop check.
-static bool read_exact(SOCKET fd, uint8_t *buf, size_t n, const char *part, long timeoutMs) {
+static bool read_exact(SOCKET fd, uint8_t *buf, size_t n, const char *part, long timeoutMs,
+                       bool* timedOut = nullptr) {
     size_t got = 0;
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
     while (got < n) {
@@ -979,6 +1010,7 @@ static bool read_exact(SOCKET fd, uint8_t *buf, size_t n, const char *part, long
         const auto now = std::chrono::steady_clock::now();
         if (now >= deadline) {
             log_line(stderr, "WARN: timed out waiting for %s\n", part);
+            if (timedOut) *timedOut = true;
             return false;
         }
         const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now);
@@ -1078,7 +1110,14 @@ static int drain_decoder(AVCodecContext *decoder, AVFrame *frame, uint64_t &deco
     }
 }
 
-static void receive_session(SOCKET fd, ObsUdpRelay* relay) {
+struct SessionResult {
+    uint64_t frames = 0;
+    bool stalled = false;  // the link went silent instead of closing
+};
+
+// `failover`: another transport stands by, so a silent link ends the session
+// quickly.
+static SessionResult receive_session(SOCKET fd, ObsUdpRelay* relay, bool failover) {
     const bool obsUdpRelay = relay != nullptr;
     DecodeTelemetry decodeTelemetry{};
     GpuFramePublisher gpuPublisher{};
@@ -1092,9 +1131,10 @@ static void receive_session(SOCKET fd, ObsUdpRelay* relay) {
         av_packet_free(&packet);
         av_frame_free(&decodedFrame);
         if (dec) avcodec_free_context(&dec);
-        return;
+        return {};
     }
 
+    SessionResult result;
     std::vector<uint8_t> hdr(STREAM_HEADER_SIZE);
     uint64_t frames = 0, decoded = 0;
     uint64_t skippedUntilRandomAccess = 0, relayWriteFailures = 0, relayGateDrops = 0;
@@ -1108,7 +1148,10 @@ static void receive_session(SOCKET fd, ObsUdpRelay* relay) {
     log_line(stdout, "INFO: waiting for first HEVC frame from iPhone\n");
 
     while (true) {
-        if (!read_exact(fd, hdr.data(), STREAM_HEADER_SIZE, "stream header", kHeaderIdleTimeoutMs)) break;
+        const long headerTimeoutMs = !failover ? kHeaderIdleTimeoutMs
+            : frames == 0 ? kFailoverFirstFrameTimeoutMs : kFailoverStallTimeoutMs;
+        if (!read_exact(fd, hdr.data(), STREAM_HEADER_SIZE, "stream header", headerTimeoutMs,
+                        &result.stalled)) break;
         stream_header_t h = {};
         if (!stream_header_read(hdr.data(), &h) || !stream_header_is_valid(&h)) {
             log_line(stderr, "ERROR: invalid stream header, stream desync\n");
@@ -1124,7 +1167,8 @@ static void receive_session(SOCKET fd, ObsUdpRelay* relay) {
             log_line(stderr, "ERROR: av_new_packet failed for %u bytes\n", h.frame_size);
             break;
         }
-        if (!read_exact(fd, packet->data, h.frame_size, "video frame", kPayloadTimeoutMs)) {
+        const long payloadTimeoutMs = failover ? kFailoverStallTimeoutMs : kPayloadTimeoutMs;
+        if (!read_exact(fd, packet->data, h.frame_size, "video frame", payloadTimeoutMs, &result.stalled)) {
             av_packet_unref(packet);
             break;
         }
@@ -1230,6 +1274,8 @@ static void receive_session(SOCKET fd, ObsUdpRelay* relay) {
     if (dec) avcodec_free_context(&dec);
     log_line(stdout, "INFO: done, received %llu frames\n",
            static_cast<unsigned long long>(frames));
+    result.frames = frames;
+    return result;
 }
 
 // T3.3: find the phone on the LAN through Bonjour (_ipcamstream._tcp) with the
@@ -1300,8 +1346,11 @@ bool wait_wifi_step(int timeoutMs) {
 }  // namespace
 
 // Returns the phone's IPv4 address, or an empty string when none was found.
-// Never fatal: the caller retries on the next connection attempt.
+// Never fatal: the caller retries on the next connection attempt. One lookup at
+// a time (g_wifi): --wifi runs it here, the default mode only on the standby thread.
 static std::string discover_iphone_wifi_host() {
+    static std::mutex discoveryMutex;
+    std::lock_guard<std::mutex> oneLookup(discoveryMutex);
     constexpr int kStepTimeoutMs = 3000;
     if (g_wifi.event == nullptr) g_wifi.event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     if (g_wifi.event == nullptr) return std::string();
@@ -1334,7 +1383,6 @@ static std::string discover_iphone_wifi_host() {
         ResetEvent(g_wifi.event);
     }
     if (!browsed || instance.empty()) return std::string();
-    log_line(stdout, "INFO: Wi-Fi discovery: found service %s; resolving its address\n", instance.c_str());
 
     std::wstring query(instance.begin(), instance.end());
     DNS_SERVICE_CANCEL resolveCancel{};
@@ -1359,9 +1407,80 @@ static std::string discover_iphone_wifi_host() {
         log_line(stderr, "WARN: Wi-Fi discovery: %s did not resolve to a usable IPv4 address\n", instance.c_str());
         return std::string();
     }
-    log_line(stdout, "INFO: Wi-Fi discovery found %s at %s\n", instance.c_str(), host.c_str());
     return host;
 }
+
+// Default mode: while the phone streams over USB, keep its Wi-Fi address known,
+// so a USB failure switches at once instead of first searching the network, and
+// say before it matters when there is no standby. Lookups only: nothing connects
+// until USB has failed.
+class WifiStandby final {
+public:
+    WifiStandby() : thread_([this] { Run(); }) {}
+    ~WifiStandby() {
+        stop_.store(true);
+        thread_.join();
+    }
+    WifiStandby(const WifiStandby&) = delete;
+    WifiStandby& operator=(const WifiStandby&) = delete;
+
+    std::string Host() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return host_;
+    }
+    void SetPaused(bool paused) { paused_.store(paused); }
+    // The address is missing or did not answer: look the phone up again now
+    // instead of at the next refresh. Never waits for the lookup.
+    void RefreshNow() { refreshNow_.store(true); }
+
+private:
+    static constexpr int kRefreshMs = 30'000;
+    static constexpr int kMissesBeforeWarning = 2;  // one lost mDNS reply is normal
+
+    void SetHost(const std::string& host) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        host_ = host;
+    }
+
+    bool Stopping() const { return stop_.load() || g_stopRequested.load(); }
+
+    void Run() {
+        std::string announced;
+        int misses = 0;
+        while (!Stopping()) {
+            if (!paused_.load()) {
+                const std::string host = discover_iphone_wifi_host();
+                if (Stopping()) return;
+                if (host.empty()) {
+                    // Keep the last address: the phone may just have missed one query.
+                    if (++misses == kMissesBeforeWarning) {
+                        announced.clear();
+                        SetHost(std::string());
+                        log_line(stderr, "WARN: Wi-Fi standby: no iPhone on Wi-Fi; turn on the Wi-Fi switch in the app "
+                                         "or a USB failure stops the video\n");
+                    }
+                } else {
+                    misses = 0;
+                    SetHost(host);
+                    if (host != announced) {
+                        announced = host;
+                        log_line(stdout, "INFO: Wi-Fi standby ready at %s\n", host.c_str());
+                    }
+                }
+            }
+            for (int waited = 0; waited < kRefreshMs && !Stopping() && !refreshNow_.exchange(false); waited += 50) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            }
+        }
+    }
+
+    std::mutex mutex_;
+    std::string host_;  // guarded by mutex_
+    std::atomic<bool> stop_{false};
+    std::atomic<bool> paused_{false};
+    std::atomic<bool> refreshNow_{false};
+    std::thread thread_;  // last: it uses the members above
+};
 
 static constexpr int kReconnectDelayMs = 250;    // after a session ends
 static constexpr int kNoDeviceRetryMs = 1'000;   // while no phone answers
@@ -1496,32 +1615,54 @@ static int run_receiver(bool obsUdpRelay, bool obsTcp, const std::string& usbNet
         relay.ArmRecovery();
     }
 
-    bool wifiFallbackNext = false;
+    const auto nowMs = [] {
+        return static_cast<int64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count());
+    };
+    transport_failover::Policy failover;
+    std::optional<WifiStandby> standby;
+    if (autoWifiFallback) standby.emplace();
     while (!g_stopRequested.load()) {
         // Wi-Fi mode looks the phone up on every attempt: a DHCP lease may have
         // moved it. No result is a normal retry, never an exit (R-ENG-ERR).
-        // Default mode: every cycle tries USB first; only right after a failed
-        // USB attempt does it look on Wi-Fi, so a phone plugged in again is
-        // picked up on the next cycle. The phone announces itself on Wi-Fi only
-        // while its Wi-Fi switch is on.
-        const bool wifiAttempt = wifiDiscover || wifiFallbackNext;
-        wifiFallbackNext = false;
+        // Default mode: transport_failover.h decides, USB first. The phone
+        // announces itself on Wi-Fi only while its Wi-Fi switch is on.
+        const transport_failover::Transport transport = failover.Next(nowMs(), standby && !standby->Host().empty());
+        const bool wifiAttempt = wifiDiscover ||
+            (autoWifiFallback && transport == transport_failover::Transport::WiFi);
         std::string target = usbNetworkHost;
         const bool overNetwork = directTcp || wifiAttempt;
-        if (wifiAttempt) target = discover_iphone_wifi_host();
-        if (wifiAttempt && target.empty() && !g_stopRequested.load()) {
-            log_line(stderr, "INFO: no iPhone found on Wi-Fi (is Wi-Fi mode on in the app?)\n");
-        } else if (wifiAttempt && !wifiDiscover && !target.empty()) {
-            log_line(stdout, "INFO: no USB iPhone; auto-switching to Wi-Fi %s\n", target.c_str());
+        SOCKET fd = INVALID_SOCKET;
+        if (wifiAttempt && standby) {
+            // Only the known address: a search takes seconds in which USB could
+            // be back, so it runs on the standby thread while this loop goes on.
+            target = standby->Host();
+            if (!target.empty()) {
+                log_line(stdout, "INFO: auto-switching to Wi-Fi %s\n", target.c_str());
+                fd = connect_to_device(target.c_str(), true);
+            }
+            if (fd == INVALID_SOCKET) standby->RefreshNow();
+        } else {
+            if (wifiAttempt) {
+                target = discover_iphone_wifi_host();
+                if (!target.empty()) {
+                    log_line(stdout, "INFO: Wi-Fi discovery found the iPhone at %s\n", target.c_str());
+                } else if (!g_stopRequested.load()) {
+                    log_line(stderr, "INFO: no iPhone found on Wi-Fi (is Wi-Fi mode on in the app?)\n");
+                }
+            }
+            fd = connect_to_device(target.c_str(), overNetwork);
         }
-        const SOCKET fd = connect_to_device(target.c_str(), overNetwork);
         if (fd != INVALID_SOCKET) {
             // Keep Windows from sleeping while a phone streams: OBS blocks
             // sleep only while it records or streams, not while it previews.
             // The display may still turn off.
             SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);
             start_crash_report_fetch(target, overNetwork);
-            receive_session(fd, obsUdpRelay ? &relay : nullptr);
+            if (standby) standby->SetPaused(wifiAttempt);
+            const SessionResult session = receive_session(fd, obsUdpRelay ? &relay : nullptr, autoWifiFallback);
+            if (standby) standby->SetPaused(false);
+            failover.OnSessionEnded(transport, nowMs(), session.frames, session.stalled);
             relay.ReleaseObsDecoderCap();
             SetThreadExecutionState(ES_CONTINUOUS);
             closesocket(fd);
@@ -1530,8 +1671,8 @@ static int run_receiver(bool obsUdpRelay, bool obsTcp, const std::string& usbNet
             // a timed-out frame): reconnect quickly so OBS freezes briefly.
             log_line(stderr, "WARN: stream ended; reconnecting in 250 ms\n");
             sleep_unless_stopped(kReconnectDelayMs);
-        } else if (autoWifiFallback && !wifiAttempt) {
-            wifiFallbackNext = true;  // no USB iPhone: look on Wi-Fi right away
+        } else if (autoWifiFallback && !failover.OnAttemptFailed(transport)) {
+            // One transport failed: try the other right away.
         } else {
             log_line(stderr, "INFO: retrying iPhone connection in 1 second\n");
             sleep_unless_stopped(kNoDeviceRetryMs);

@@ -128,6 +128,35 @@ clean its Lightning socket, and use another port.
 
 ---
 
+## Background (optional)
+
+The **BG Off / Blur / Remove** control on the phone changes only what is behind
+the person, using Apple's own person segmentation. It works with every quality
+preset and never changes the preset, frame rate, or bit rate. The phone preview
+stays the plain camera; look at OBS to see the result.
+
+- **Blur**: the background is blurred.
+- **Remove**: the background is solid green. In OBS, right-click the camera
+  source → **Filters → Effect Filters → + → Chroma Key** (Key Color Type: Green).
+  Put any image or scene below the camera source.
+
+Whenever the person cannot be detected for half a second, the whole picture is
+blurred (or green): the room is never shown by accident. When the PC connects, the
+video waits up to half a second for the first detection instead. If the effect
+itself keeps failing for about a second, the picture goes black, the phone says so,
+and the background comes back when it works again; turn it off to show the room.
+`DROPS background` counts frames left out because their background was not ready.
+It costs phone GPU time and heat, so watch `THERMAL` on a long 4K60 stream. A hot
+phone detects the person less often (edges follow fast moves a little later); the
+camera quality is never lowered for it.
+
+If the phone gets too hot, iOS itself pauses the camera: the phone shows
+`CAMERA paused by iOS • phone too hot`. Only cooling helps; the video comes back by
+itself. A camera that runs but delivers no frames is restarted by the app after
+about 4 s.
+
+---
+
 ## Wi-Fi mode (optional)
 
 USB is the default and the best path. Wi-Fi is an opt-in alternative for when a
@@ -139,8 +168,15 @@ cable is not practical.
    `WI-FI <ip>:12345 • visible to this network`.
 3. On the PC run `receiver.exe` as usual. With no flags it tries USB first on
    every attempt and switches to Wi-Fi by itself when no USB iPhone answers. It
-   finds the phone through Bonjour (`_ipcamstream._tcp`) and looks it up again on
-   every reconnect. Plug the cable back in and the next reconnect uses USB.
+   finds the phone through Bonjour (`_ipcamstream._tcp`). While USB streams it
+   keeps the phone's Wi-Fi address ready and prints `Wi-Fi standby ready at <ip>`:
+   **check for that line before you go live.** `Wi-Fi standby: no iPhone on Wi-Fi`
+   means a USB failure would stop the video. A USB link that goes silent,
+   carries no video, or is lost twice within a minute is rested for a minute:
+   while the Wi-Fi standby is ready, Wi-Fi is tried first. If Wi-Fi then goes
+   silent or carries no video, USB is tried again at once.
+   A running Wi-Fi session is not moved back to USB; the next reconnect after
+   that minute tries USB first again.
    `receiver.exe --wifi` uses Wi-Fi only, and `receiver.exe --usb-only` never
    tries Wi-Fi. If discovery finds nothing (some routers block multicast), run
    `receiver.exe --host <ip>` with the address from step 2.
@@ -194,6 +230,5 @@ may not deliver one at all if analytics sharing is off in iPhone Settings.
 
 ## What is deliberately NOT built yet (per plan)
 
-Audio, settings, installer, and segmentation/blur. We stabilize **4K60 over USB
-with `receiver.exe` and OBS** first. Background blur comes last, only after a
-clean 30-minute stream.
+Audio, settings, and installer. We stabilize **4K60 over USB with `receiver.exe`
+and OBS** first.
