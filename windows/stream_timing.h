@@ -8,8 +8,8 @@
 // steady_clock. The two clocks have unrelated origins, so only the *change* of
 // (arrival - source) is meaningful: it grows when frames are held up (transport
 // stall, probe backlog) or when the clocks drift apart. All arithmetic is
-// signed so a source timestamp that goes backwards cannot underflow
-// (R-ENG-TIME). Inputs are clamped, so extreme values cannot overflow.
+// signed so a source timestamp that goes backwards cannot underflow.
+// Inputs are clamped, so extreme values cannot overflow.
 class StreamTimingStats final {
 public:
     // Frames closer together than this count as a burst (a backlog draining).

@@ -1,8 +1,8 @@
-// Pure parsing for the crash-report side channel (T6.1, phone port 12347).
+// Pure parsing for the crash-report side channel (phone port 12347).
 // This is not the video wire format. The phone sends: magic "ICRP", u32
 // little-endian payload length, JSON payload. The receiver validates the header
-// before allocating (R-ENG-INPUT) and answers with one ack byte after saving.
-// C++ standard headers only (R-ARCH-4).
+// before allocating and answers with one ack byte after saving.
+// C++ standard headers only.
 #pragma once
 
 #include <cstddef>

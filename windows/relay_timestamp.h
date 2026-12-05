@@ -7,7 +7,7 @@
 // counted by SourceGapCounter (stream_timing.h), which learns the cadence.
 constexpr uint64_t kNominalFrameDurationUs = 16'667;
 
-// G5: the relay timeline follows PC arrival time, not the phone clock. OBS
+// The relay timeline follows PC arrival time, not the phone clock. OBS
 // schedules Media Source frames by PTS, so a phone clock that runs fast against
 // the PC (crystals differ by tens of ppm) would add delay that OBS never drains
 // over a long stream, and a queued burst would stay late. Arrival time is one

@@ -1,6 +1,6 @@
 import Foundation
 
-/// T6.1: framing for the crash-report side channel (port 12347). This is NOT the
+/// Framing for the crash-report side channel (port 12347). This is NOT the
 /// video wire format: 4-byte magic "ICRP", a u32 little-endian payload length,
 /// then the JSON payload. The receiver answers with one ack byte once the report
 /// is saved, and only then does the phone delete its copy.

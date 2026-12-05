@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <vector>
 
-// T2.6 (G6): flow control for the loopback TCP relay to OBS (--obs-tcp).
+// Flow control for the loopback TCP relay to OBS (--obs-tcp).
 //
 // OBS plays a Media Source by its timestamps, anchored at the first frame it
 // decodes, so any backlog it holds at that moment stays for the whole session.

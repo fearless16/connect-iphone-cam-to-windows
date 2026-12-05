@@ -1,6 +1,6 @@
-// Pure validation of Bonjour (DNS-SD) data for Wi-Fi discovery (T3.3).
+// Pure validation of Bonjour (DNS-SD) data for Wi-Fi discovery.
 // Everything a LAN peer announces is untrusted: check it before connecting.
-// C++ standard headers only (R-ARCH-4); the Windows DNS-SD calls live in
+// C++ standard headers only; the Windows DNS-SD calls live in
 // receiver.cpp.
 #pragma once
 

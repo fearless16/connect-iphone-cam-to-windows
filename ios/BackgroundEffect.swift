@@ -7,7 +7,7 @@ import os
 
 /// Background blur / removal with Apple's own person segmentation (Vision) and
 /// Core Image. It takes a camera frame and returns one of the same size and pixel
-/// format: the capture format, frame rate and bit rate are not its business (T5.12).
+/// format: the capture format, frame rate and bit rate are not its business.
 ///
 /// Drawing and person detection each run on their own queue, so neither holds up
 /// the camera. Frames come out in the order they went in.

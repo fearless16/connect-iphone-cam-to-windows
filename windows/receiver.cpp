@@ -2,7 +2,7 @@
 // --host direct TCP, or --wifi Bonjour discovery), validates every protocol
 // packet, gates on HEVC decoder-join points, and relays the still-compressed
 // stream to OBS as MPEG-TS on udp://127.0.0.1:12346, or with --obs-tcp on
-// tcp://127.0.0.1:12346 (T2.6: drops frames instead of queueing them when OBS
+// tcp://127.0.0.1:12346 (drops frames instead of queueing them when OBS
 // stops reading). --gpu-ring decodes with D3D11VA into a shared GPU ring that
 // the OBS source in windows/obs_gpu_source/ shows without a Media Source.
 // Build: scripts/build_receiver_msys2.sh (mirrors the CI windows job).
@@ -262,8 +262,8 @@ private:
     DWORD_PTR narrowed_ = 0;
 };
 
-// T2.6 (G6): the loopback TCP endpoint OBS connects to (--obs-tcp, Media Source
-// input tcp://127.0.0.1:12346). It binds 127.0.0.1 only (R-ENG-SEC), serves one
+// The loopback TCP endpoint OBS connects to (--obs-tcp, Media Source
+// input tcp://127.0.0.1:12346). It binds 127.0.0.1 only, serves one
 // client (a new connection replaces the old one: that is OBS reconnecting), and
 // never blocks the receive loop.
 class ObsTcpEndpoint final {
@@ -382,7 +382,7 @@ public:
 
 private:
     // Retried at most once a second on failure (port in use): the receiver
-    // keeps streaming and never exits over OBS (R-ENG-ERR).
+    // keeps streaming and never exits over OBS.
     bool Listen() {
         const auto now = std::chrono::steady_clock::now();
         if (now < next_listen_attempt_) return false;
@@ -426,7 +426,7 @@ private:
 // OBS Media Source officially accepts MPEG-TS over UDP.  This relay keeps
 // iPhone HEVC compressed until it reaches OBS; no frame is mapped or copied on
 // the CPU.  OBS owns the hardware decode on the selected Radeon adapter.
-// UseTcp() switches the sink to ObsTcpEndpoint (T2.6, --obs-tcp).
+// UseTcp() switches the sink to ObsTcpEndpoint (--obs-tcp).
 class ObsUdpRelay final {
 public:
     static constexpr const char* kUrl = "udp://127.0.0.1:12346?pkt_size=1316";
@@ -446,14 +446,14 @@ public:
         av_packet_free(&out_packet_);
     }
 
-    // The first Open failed: keep running (R-ENG-ERR) and let the recovery
+    // The first Open failed: keep running and let the recovery
     // gate reopen the muxer on the next decoder-join AU.
     void ArmRecovery() {
         recovery_gate_.OnReopenFailure();
         next_reopen_attempt_ = std::chrono::steady_clock::now();
     }
 
-    // T2.6: write MPEG-TS to the OBS TCP client instead of UDP. Call before Open.
+    // Write MPEG-TS to the OBS TCP client instead of UDP. Call before Open.
     void UseTcp() { tcp_ = true; }
     void DisableObsDecoderCap() { tcp_endpoint_.DisableDecoderCap(); }
     void ReleaseObsDecoderCap() { tcp_endpoint_.ReleaseDecoderCap(); }
@@ -509,7 +509,7 @@ public:
     }
 
     // `arrivalUs` is the PC steady clock when the frame finished arriving; it
-    // sets the OBS timeline (G5). The phone timestamp is only diagnostics.
+    // sets the OBS timeline. The phone timestamp is only diagnostics.
     RelayWriteResult Write(const AVPacket& source, uint64_t arrivalUs,
                            const HevcAccessUnitInfo& accessUnit) {
         if (tcp_ && !AdmitTcpFrame(arrivalUs, accessUnit.IsDecoderJoinPoint())) {
@@ -517,7 +517,7 @@ public:
         }
         bool reopenedForThisWrite = false;
         // The stream size can change between sessions (quality presets). Re-read
-        // it from the SPS only at join points (about every 1 s, G3): no allocation,
+        // it from the SPS only at join points (about every 1 s): no allocation,
         // and a log line only when the size actually changes.
         if (accessUnit.IsDecoderJoinPoint()) {
             int w = 0;
@@ -604,7 +604,7 @@ public:
     }
 
 private:
-    // T2.6: decides, before muxing, whether this AU goes to the OBS TCP client.
+    // Decides, before muxing, whether this AU goes to the OBS TCP client.
     // A new client gets a fresh muxer (PAT/PMT first) at the next join point.
     // When OBS stops reading, queued frames are dropped instead of delivered
     // late, and the relay resumes on a join point once OBS reads again.
@@ -725,7 +725,7 @@ private:
     AVPacket* out_packet_ = nullptr;
     std::chrono::steady_clock::time_point next_write_error_log_{};
     std::chrono::steady_clock::time_point next_reopen_attempt_{};
-    // T2.6 TCP sink. Close() in the destructor writes the trailer into
+    // The --obs-tcp sink. Close() in the destructor writes the trailer into
     // tcp_queue_; members outlive the destructor body, so that is safe.
     bool tcp_ = false;
     ObsTcpSendQueue tcp_queue_{};
@@ -1278,7 +1278,7 @@ static SessionResult receive_session(SOCKET fd, ObsUdpRelay* relay, bool failove
     return result;
 }
 
-// T3.3: find the phone on the LAN through Bonjour (_ipcamstream._tcp) with the
+// Find the phone on the LAN through Bonjour (_ipcamstream._tcp) with the
 // Windows DNS-SD API. Everything announced on the LAN is untrusted: the pure
 // validators in wifi_discovery.h decide what we will connect to.
 namespace {
@@ -1492,7 +1492,7 @@ static void sleep_unless_stopped(int totalMs) {
     }
 }
 
-// T6.1: after a session starts, ask the phone for a pending crash report once.
+// After a session starts, ask the phone for a pending crash report once.
 // The phone listens on a separate port only while it holds an undelivered
 // report, so normally this is one refused connection. It runs on its own short
 // thread with bounded timeouts and never touches the video path.
@@ -1609,7 +1609,7 @@ static int run_receiver(bool obsUdpRelay, bool obsTcp, const std::string& usbNet
     if (obsUdpRelay && obsTcp) relay.UseTcp();
     if (!obsDecoderCap) relay.DisableObsDecoderCap();
     if (obsUdpRelay && !relay.Open(false)) {
-        // Never exit on an OBS-side failure (R-ENG-ERR): keep receiving and
+        // Never exit on an OBS-side failure: keep receiving and
         // reopen the relay on the first decoder-join AU.
         log_line(stderr, "WARN: OBS relay could not open; retrying on the next HEVC keyframe\n");
         relay.ArmRecovery();
@@ -1624,7 +1624,7 @@ static int run_receiver(bool obsUdpRelay, bool obsTcp, const std::string& usbNet
     if (autoWifiFallback) standby.emplace();
     while (!g_stopRequested.load()) {
         // Wi-Fi mode looks the phone up on every attempt: a DHCP lease may have
-        // moved it. No result is a normal retry, never an exit (R-ENG-ERR).
+        // moved it. No result is a normal retry, never an exit.
         // Default mode: transport_failover.h decides, USB first. The phone
         // announces itself on Wi-Fi only while its Wi-Fi switch is on.
         const transport_failover::Transport transport = failover.Next(nowMs(), standby && !standby->Host().empty());
@@ -1734,7 +1734,7 @@ int main(int argc, char** argv) {
     // OBS relay is the production path.  Make it the double-click/default
     // behavior so users do not have to remember a command-line switch.
     bool obsUdpRelay = true;
-    bool obsTcp = false;  // T2.6: opt-in until validated on the device (DC)
+    bool obsTcp = false;  // opt-in until validated on the device
     const char* explicitHost = nullptr;
     const char* directHost = nullptr;
     bool wifiDiscover = false;

@@ -2,7 +2,7 @@ import AVFoundation
 import CoreMedia
 import Foundation
 
-/// Builds the owner's read-only device capability report (T5.2). It only reads
+/// Builds the owner's read-only device capability report. It only reads
 /// AVCaptureDevice formats; it never touches the capture session or the stream.
 /// `CameraStreamer.capabilityReport(completion:)` runs it off the main queue.
 enum CapabilityReport {

@@ -13,10 +13,9 @@
 // frame, FFmpeg frame threads). This source has no queue: whatever frame is
 // newest when OBS renders is the one shown.
 //
-// Rules this file keeps: no per-frame logging or allocation (R-ENG-PERF); a
-// missing or dying receiver never crashes OBS, the source just shows nothing
-// (R-ENG-ERR); everything from the control block is validated before use
-// (R-ENG-INPUT).
+// Rules this file keeps: no per-frame logging or allocation; a missing or
+// dying receiver never crashes OBS, the source just shows nothing; everything
+// from the control block is validated before use.
 
 #include <windows.h>
 #include <d3d11_1.h>

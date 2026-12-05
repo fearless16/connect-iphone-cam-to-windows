@@ -14,7 +14,7 @@ enum StreamSenderConnectionState: Equatable {
 final class StreamSender {
 
     static let port: UInt16 = 12345
-    // T3.3: Bonjour service type; must match NSBonjourServices in Info.plist.
+    // Bonjour service type; must match NSBonjourServices in Info.plist.
     static let bonjourType = "_ipcamstream._tcp"
     // A fixed ASCII instance name. The default (the device name) usually holds a
     // curly apostrophe, which the receiver's validator rejects as non-ASCII.
@@ -41,7 +41,7 @@ final class StreamSender {
         /// still queued or in flight, so a stalled link is visible.
         var maxQueueMs: Double
     }
-    /// Every 2 s while a PC is connected (T5.8). Called on the sender queue.
+    /// Every 2 s while a PC is connected, for the adaptive bit rate. Called on the sender queue.
     var onLinkStats: ((LinkStats) -> Void)?
     var onFrameRate: ((Double, UInt64) -> Void)?
     /// Window-max time (ms) a packet waited in the send queue plus the send, reported with onFrameRate.
@@ -78,10 +78,10 @@ final class StreamSender {
     private let pathMonitor = NWPathMonitor()
     private var wiredPathSignature: String?
     private var listenerReady = false
-    // T3.1: off by default, so the listener refuses Wi-Fi and cellular and only
+    // Wi-Fi is off by default, so the listener refuses Wi-Fi and cellular and only
     // the USB (usbmux) path reaches it. Confined to `queue`.
     private var wifiEnabled = false
-    // T5.8: one repeating timer (never recreated while running) collects the
+    // Adaptive bit rate: one repeating timer (never recreated while running) collects the
     // transport counters of the live connection every 2 s. Confined to `queue`.
     private static let linkStatsInterval: TimeInterval = 2
     private var linkTimer: DispatchSourceTimer?
@@ -341,7 +341,7 @@ final class StreamSender {
         let params = NWParameters(tls: nil, tcp: tcpOptions)
         // WMM video class for Wi-Fi; harmless on USB.
         params.serviceClass = .interactiveVideo
-        // D4: without the Wi-Fi opt-in, refuse every non-USB interface.
+        // Without the Wi-Fi opt-in, refuse every non-USB interface.
         if !wifiEnabled { params.prohibitedInterfaceTypes = [.wifi, .cellular] }
         // restartListening closes the PC connection server-side, leaving port
         // 12345 in TIME_WAIT. Without reuse the rebind fails and backs off ~30 s.
@@ -355,7 +355,7 @@ final class StreamSender {
             scheduleRestart()
             return
         }
-        // T3.3: announce over Bonjour only while Wi-Fi mode is on. The listener is
+        // Announce over Bonjour only while Wi-Fi mode is on. The listener is
         // rebuilt on every Wi-Fi switch change, so the advertisement follows it.
         if wifiEnabled {
             newListener.service = NWListener.Service(name: StreamSender.bonjourName, type: StreamSender.bonjourType)
@@ -545,7 +545,7 @@ final class StreamSender {
     }
 
     /// Status text for CameraStreamer, which logs it through os.Logger and shows
-    /// it. StreamSender itself imports only Foundation and Network (R-ARCH-3).
+    /// it. StreamSender itself imports only Foundation and Network.
     private func report(_ message: String) {
         DispatchQueue.main.async { [weak self] in
             self?.onStatus?(message)
