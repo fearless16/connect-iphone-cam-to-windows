@@ -142,12 +142,12 @@ Do not copy these patterns. Fix them only when that is the task.
 | ID | Debt | Smallest correction |
 |---|---|---|
 | D1 | ~~`windows/gpu_frame_publisher.h` included `mf_virtual_camera/gpu_frame_transport.h`, so supported code depended on the archived directory~~ | Fixed 2026-12-06: the header moved to `windows/gpu_frame_transport.h` and the prototype was removed |
-| D2 | `ios/CameraStreamer.swift` (~1,690 lines; it grew from ~1,250 with T5.2–T5.8 and T2.7) owns capture, encode, recovery, telemetry, health, the watchdog, presets and bit rate adaptation | Add no new responsibilities. Extract pure logic into R-ARCH-4 units when touched. The capability report already moved to `ios/CapabilityReport.swift`; `StreamPreset`/`OutputOrientation` are the next candidates |
+| D2 | `ios/CameraStreamer.swift` (~1,940 lines) owns capture, encode, recovery, telemetry, health, the watchdog and bit rate adaptation | Add no new responsibilities. Extract pure logic into R-ARCH-4 units when touched. Moved out so far: the capability report (`ios/CapabilityReport.swift`) and, on 2026-12-06, `StreamPreset`/`OutputOrientation` (`ios/StreamPreset.swift`) |
 | D3 | The wire header has no version field | Human decision. A version needs a coordinated app + receiver release |
 | D4 | USB-only by default; Wi-Fi is opt-in (G7-A) and unauthenticated while on. The newest connection replaces the current one | Human decision. A pairing PIN (G7 option B) needs a protocol change |
 | D5 | ~~The sender accepted frames up to `UInt32.max`, but the receiver rejects anything over 16 MiB~~ | Fixed by T1.7: `StreamSender.send` guards `StreamHeader.maxFrameSize` and requests a keyframe |
 | D6 | Source contracts are grep-based: they pin names and strings, not behavior | Prefer runtime tests for logic you can extract |
 | D7 | ~~`scripts/build_windows.sh` and `build_ios.sh` held placeholder paths and were not used by CI~~ | Fixed 2026-12-06: deleted. `scripts/build_receiver_msys2.sh` mirrors CI |
-| D8 | `receiver.cpp` mixes discovery, transport, relay, and decode | Extract `ObsUdpRelay` only when changing it |
+| D8 | `receiver.cpp` mixes discovery, transport, and decode | Partly fixed 2026-12-06: the OBS relay output (`ObsUdpRelay`, `ObsTcpEndpoint`, the decoder thread cap) moved to `windows/obs_output.h` and `log_line` to `windows/receiver_log.h`. Extract further only when changing that code |
 | D9 | No clang-format, SwiftLint, or `-Wall` in CI. Style is review-enforced | Human decision (reformat churn) |
 | D10 | ~~`gpu_frame_transport_contract_test.cpp` is archived, but `--gpu-ring` writes that layout~~ | Fixed: the OBS GPU source made `--gpu-ring` supported, so the test runs in CI and `scripts/check.sh` |

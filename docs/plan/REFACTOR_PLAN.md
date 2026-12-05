@@ -79,5 +79,5 @@ Filled in by R4.
 |---|---|---|
 | R1 | `refactor/remove-dead-code` | DONE locally: check.sh 33 pass / 0 fail / 10 skip; boundary contract fails on 5 seeded violations. CI pending |
 | R2 | `refactor/plain-comments` | DONE locally: 19 files, comment lines only; check.sh 33 pass / 0 fail / 10 skip. CI pending |
-| R3 | `refactor/split-modules` | TODO |
+| R3 | `refactor/split-modules` | DONE locally: enums in `ios/StreamPreset.swift`; OBS output in `windows/obs_output.h`, `log_line` in `windows/receiver_log.h`; contracts repointed and fail on 8 seeded violations; `receiver.exe` links locally and e2e passes 15/15 scenarios (incl. 45 s soak); check.sh 33 pass / 0 fail / 10 skip. CI pending (Swift, xcodebuild) |
 | R4 | `refactor/optimize` | TODO |

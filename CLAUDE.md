@@ -36,7 +36,8 @@ workflow below.
 | `shared/StreamHeader.swift` | Swift mirror of the wire header | Foundation | Supported |
 | `ios/AppDelegate.swift`, `SceneDelegate.swift`, `CameraViewController.swift` | App and UIScene lifecycle, preview, status UI, orientation control | `CameraStreamer` | Supported |
 | `ios/CapabilityReport.swift` | Read-only device capability report (T5.2) | AVFoundation | Supported |
-| `ios/CameraStreamer.swift` | Capture, 4K60 format, HEVC encoder, recovery, telemetry | `StreamSender`, `LengthPrefixedHEVC` | Supported (oversized, D2) |
+| `ios/CameraStreamer.swift` | Capture, 4K60 format, HEVC encoder, recovery, telemetry | `StreamSender`, `LengthPrefixedHEVC`, `StreamPreset` | Supported (oversized, D2) |
+| `ios/StreamPreset.swift` | Quality presets (size, frame rate, bit rates) and output orientation, persisted in UserDefaults | Foundation, CoreGraphics | Supported |
 | `ios/StreamSender.swift` | TCP listener, packet framing, bounded send queue, keyframe gating | `StreamHeader`, Network | Supported |
 | `ios/LengthPrefixedHEVC.swift` | AVCC→Annex-B conversion, IDR detection (pure) | Foundation, CoreMedia | Supported |
 | `ios/QualityAdvisor.swift` | Adaptive bit rate controller (pure) | Foundation | Supported |
@@ -45,7 +46,9 @@ workflow below.
 | `ios/CaptureStallPolicy.swift` | When a camera without frames is restarted (pure) | Foundation | Supported |
 | `ios/BackgroundEffect.swift` | Background blur/remove per frame, independent of quality (T5.12) | `BackgroundOptions`, Vision, Core Image | Supported (device check open) |
 | `ios/CrashReportService.swift` | MetricKit crash capture; serves the report once on port 12347 (never the video path) | `CrashReportStore`, MetricKit, Network | Supported |
-| `windows/receiver.cpp` | USB host discovery, TCP, header validation, OBS relay, crash-report fetch, `--gpu-ring` GPU ring producer | protocol, `relay_*.h`, `hevc_access_unit.h`, FFmpeg, usbmuxd, Winsock | Supported |
+| `windows/receiver.cpp` | USB host discovery, TCP, header validation, crash-report fetch, `--gpu-ring` GPU ring producer, CLI | protocol, `obs_output.h`, `receiver_log.h`, `hevc_access_unit.h`, the pure `windows/*.h` units, FFmpeg, usbmuxd, Winsock | Supported |
+| `windows/obs_output.h` | OBS relay output: MPEG-TS muxer over loopback UDP or TCP (`ObsUdpRelay`, `ObsTcpEndpoint`), relay recovery, OBS decoder thread cap. Header-only, included by `receiver.cpp` | `relay_*.h`, `obs_tcp_flow.h`, `obs_decoder_cap.h`, `hevc_*.h`, `receiver_log.h`, FFmpeg, Winsock | Supported |
+| `windows/receiver_log.h` | `log_line`: one write per log line | C runtime | Supported |
 | `windows/relay_timestamp.h`, `relay_recovery.h`, `hevc_access_unit.h`, `hevc_sps.h`, `stream_timing.h`, `wifi_discovery.h`, `crash_report.h`, `obs_tcp_flow.h`, `obs_decoder_cap.h`, `gpu_ring_reader.h`, `gpu_ring_publish_gate.h`, `transport_failover.h` | Pure relay logic (clock, recovery gate, join-point detection, arrival timing stats, Bonjour result validation, crash-report header parsing, OBS TCP send queue and flow control, OBS decoder thread cap timing, GPU ring slot draining and re-attach, GPU ring frame-size gate and retry, USB/Wi-Fi failover policy) | C++ std only | Supported |
 | `windows/gpu_frame_transport.h` | GPU ring shared-memory layout, shared by the `--gpu-ring` producer and the OBS GPU source | `<windows.h>`, C++ std | Supported |
 | `windows/gpu_frame_publisher.*` | D3D11 GPU ring producer (`--gpu-ring` only) | `gpu_ring_publish_gate.h`, `gpu_control_mapping.h`, `gpu_frame_transport.h` | Supported (read by the OBS GPU source) |
@@ -67,7 +70,8 @@ Rules and IDs are in [`docs/ENGINEERING_RULES.md`](docs/ENGINEERING_RULES.md).
 | Capture, encoder, or iOS recovery behavior | `ios/CameraStreamer.swift`, with an assertion in a source contract |
 | iOS transport, queueing, or connection lifecycle | `ios/StreamSender.swift` |
 | Visible status or controls on the phone | `ios/CameraViewController.swift`, via `CameraStreamer` callbacks |
-| Receiver I/O, relay, or CLI | `windows/receiver.cpp`. Extract pure parts into `windows/*.h` |
+| Receiver I/O or CLI | `windows/receiver.cpp`. Extract pure parts into `windows/*.h` |
+| OBS relay output (muxer, loopback UDP/TCP, decoder thread cap) | `windows/obs_output.h` |
 | OBS GPU source behavior | `windows/obs_gpu_source/`. Pure ring rules go in `windows/gpu_ring_reader.h` |
 | A new test | `tests/`, wired into **both** `build.yml` and `scripts/check.sh` |
 
@@ -124,7 +128,7 @@ Docs-only or question-only tasks don't need the full workflow. Still cite eviden
 ## Working efficiently
 
 - Read this file, then only the skill for the current step. Don't preload all skills.
-- `CameraStreamer.swift` (~1,690 lines) and `receiver.cpp` (~1,180 lines) are large. Grep for the
+- `CameraStreamer.swift` (~1,940 lines) and `receiver.cpp` (~1,140 lines) are large. Grep for the
   symbol, then read a bounded range. Don't read them whole.
 - Skip `assets/`, `*.xcassets`, and `project.pbxproj` (unless you are adding files to Xcode).
 - Reuse context you already gathered. Don't re-read files you just edited.

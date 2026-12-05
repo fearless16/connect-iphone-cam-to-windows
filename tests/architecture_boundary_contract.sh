@@ -60,6 +60,7 @@ done
 # R-ARCH-4: pure logic units compile standalone in tests.
 only_imports R-ARCH-4 ios/LengthPrefixedHEVC.swift Foundation CoreMedia
 only_imports R-ARCH-4 ios/QualityAdvisor.swift Foundation
+only_imports R-ARCH-4 ios/StreamPreset.swift Foundation CoreGraphics
 only_imports R-ARCH-4 ios/CrashReportStore.swift Foundation
 only_imports R-ARCH-4 ios/BackgroundOptions.swift Foundation
 only_imports R-ARCH-4 ios/CaptureStallPolicy.swift Foundation
@@ -83,7 +84,7 @@ done
 # R-ARCH-5: the supported receiver depends only on supported code. The GPU ring
 # layout is windows/gpu_frame_transport.h; no header of the removed
 # virtual-camera prototype may come back as a dependency.
-for source in windows/receiver.cpp windows/gpu_frame_publisher.cpp windows/gpu_frame_publisher.h; do
+for source in windows/receiver.cpp windows/obs_output.h windows/receiver_log.h windows/gpu_frame_publisher.cpp windows/gpu_frame_publisher.h; do
   for inc in $(includes "$source"); do
     case "$inc" in
       *directshow_compat*|*frame_store.h*|*streams.h*|*camera_contract.h*|*gpu_frame_consumer.h*|*mf_virtual_camera/*)
@@ -104,7 +105,7 @@ for source in windows/obs_gpu_source/*.cpp; do
     esac
   done
 done
-for source in windows/receiver.cpp windows/gpu_frame_publisher.cpp windows/gpu_frame_publisher.h; do
+for source in windows/receiver.cpp windows/obs_output.h windows/receiver_log.h windows/gpu_frame_publisher.cpp windows/gpu_frame_publisher.h; do
   if includes "$source" | grep -Eq 'obs-module|obs_gpu_source|graphics/graphics.h'; then
     fail R-ARCH-5 "$source includes OBS plugin code; receiver.exe never depends on libobs"
   fi

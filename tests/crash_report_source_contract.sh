@@ -6,6 +6,9 @@ set -eu
 service="$1"
 streamer="$2"
 receiver="$3"
+# The OBS output classes and the log helper live beside receiver.cpp.
+obs_output="$(dirname "$receiver")/obs_output.h"
+receiver_log="$(dirname "$receiver")/receiver_log.h"
 
 # Capture: Apple's MetricKit crash diagnostics, delivered on the next launch.
 grep -q 'MXMetricManagerSubscriber' "$service"
@@ -65,15 +68,15 @@ grep -q 'start_crash_report_fetch(target' "$receiver"
 grep -Fq 'GetModuleFileNameW(' "$receiver"
 grep -Fq 'CreateDirectoryW(' "$receiver"
 grep -Fq '_wfopen(' "$receiver"
-if grep -qE 'GetModuleFileNameA\(|CreateDirectoryA\(|std::fopen\(' "$receiver"; then
+if grep -qE 'GetModuleFileNameA\(|CreateDirectoryA\(|std::fopen\(' "$receiver" "$obs_output" "$receiver_log"; then
   echo "receiver.cpp must save crash reports through wide-character paths" >&2
   exit 1
 fi
 
 # The fetch thread logs while the main thread does: every line must be one write
 # (log_line), or redirected logs interleave byte by byte and garble both lines.
-grep -Fq '_write(_fileno(stream), line' "$receiver"
-if grep -qE '(^|[^a-z_:])f?printf\(' "$receiver"; then
+grep -Fq '_write(_fileno(stream), line' "$receiver_log"
+if grep -qE '(^|[^a-z_:])f?printf\(' "$receiver" "$obs_output" "$receiver_log"; then
   echo "receiver.cpp must log through log_line, not printf/fprintf" >&2
   exit 1
 fi

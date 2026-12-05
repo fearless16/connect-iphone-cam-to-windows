@@ -4,6 +4,9 @@ set -eu
 forbid() { if grep "$@"; then echo "forbidden pattern present: $*" >&2; exit 1; fi; }
 
 receiver="$1"
+# The OBS output classes and the log helper live beside receiver.cpp.
+obs_output="$(dirname "$receiver")/obs_output.h"
+receiver_log="$(dirname "$receiver")/receiver_log.h"
 
 # The receiver must be a durable USB-network bridge, not a console program
 # that exits before the user opens the iPhone app.
@@ -19,7 +22,7 @@ grep -q 'select_d3d11_format' "$receiver"
 grep -q 'AV_PIX_FMT_D3D11' "$receiver"
 grep -q 'verified GPU decode' "$receiver"
 grep -q 'WSAEWOULDBLOCK' "$receiver"
-forbid -q 'SO_RCVTIMEO' "$receiver"
+forbid -q 'SO_RCVTIMEO' "$receiver" "$obs_output" "$receiver_log"
 grep -q 'select(0' "$receiver"
 grep -q 'waiting for first HEVC frame' "$receiver"
 grep -q 'first HEVC packet' "$receiver"
@@ -49,20 +52,20 @@ grep -q 'fd = connect_to_device(target.c_str(), overNetwork);' "$receiver"
 grep -q -- '--obs-udp' "$receiver"
 grep -q -- '--gpu-ring' "$receiver"
 grep -q 'bool obsUdpRelay = true' "$receiver"
-grep -q 'avformat_alloc_output_context2' "$receiver"
-grep -q 'av_interleaved_write_frame' "$receiver"
+grep -q 'avformat_alloc_output_context2' "$obs_output"
+grep -q 'av_interleaved_write_frame' "$obs_output"
 # G5: relay timeline follows PC arrival time
-grep -q 'ArrivalTimestampClock' "$receiver"
-grep -q 'arrival_clock_.Stamp(arrivalUs)' "$receiver"
+grep -q 'ArrivalTimestampClock' "$obs_output"
+grep -q 'arrival_clock_.Stamp(arrivalUs)' "$obs_output"
 grep -q 'relay->Write(\*packet, arrivalUs, accessUnit)' "$receiver"
-grep -q 'std::max(candidatePts, last_mux_pts_ + 1)' "$receiver"
-forbid -q 'timestampUs - first_timestamp_us_' "$receiver"
-grep -q 'muxer_time_base_ = stream_->time_base' "$receiver"
+grep -q 'std::max(candidatePts, last_mux_pts_ + 1)' "$obs_output"
+forbid -q 'timestampUs - first_timestamp_us_' "$receiver" "$obs_output" "$receiver_log"
+grep -q 'muxer_time_base_ = stream_->time_base' "$obs_output"
 grep -q 'relayWriteFailures' "$receiver"
-forbid -q 'if (obsUdpRelay && !relay.Write' "$receiver"
-grep -q 'ReportWriteFailure' "$receiver"
-grep -q 'std::chrono::seconds(5)' "$receiver"
-forbid -q 'return status >= 0 || Report("av_interleaved_write_frame", status)' "$receiver"
+forbid -q 'if (obsUdpRelay && !relay.Write' "$receiver" "$obs_output" "$receiver_log"
+grep -q 'ReportWriteFailure' "$obs_output"
+grep -q 'std::chrono::seconds(5)' "$obs_output"
+forbid -q 'return status >= 0 || Report("av_interleaved_write_frame", status)' "$receiver" "$obs_output" "$receiver_log"
 grep -q -- '--host' "$receiver"
 grep -q 'requireUsbInterface' "$receiver"
 grep -q 'direct TCP' "$receiver"
@@ -105,15 +108,15 @@ grep -q 'timing.OnFrame(h.timestamp_us, arrivalUs)' "$receiver"
 grep -q 'timing.ResetWindow()' "$receiver"
 grep -q 'relayGateDrop=%llu' "$receiver"
 grep -q 'extraDelayMs=%.1f maxExtraMs=%.1f maxGapMs=%.1f burst=%u skewMs=%.1f' "$receiver"
-grep -q 'enum class RelayWriteResult' "$receiver"
+grep -q 'enum class RelayWriteResult' "$obs_output"
 grep -q 'RelayWriteResult::GateDrop' "$receiver"
 
 # Review fixes (fix/review-findings).
 # No disk I/O on the video path (R-ENG-PERF): the dead stream dump is gone. The
 # only file the receiver writes is the T6.1 crash report, once per session on
 # its own thread: exactly one open, inside fetch_crash_report, nowhere else.
-forbid -q 'kSaveReceivedStream' "$receiver"
-forbid -q 'received.h265' "$receiver"
+forbid -q 'kSaveReceivedStream' "$receiver" "$obs_output" "$receiver_log"
+forbid -q 'received.h265' "$receiver" "$obs_output" "$receiver_log"
 outside_crash_fetch=$(awk '/^static void fetch_crash_report\(/{skip=1} !skip{print} skip && /^}/{skip=0}' "$receiver")
 if printf '%s\n' "$outside_crash_fetch" | grep -q 'fopen\|CreateFile\|ofstream'; then
   echo "receiver.cpp opens a file outside fetch_crash_report (R-ENG-PERF)" >&2
@@ -123,6 +126,8 @@ fi
   echo "receiver.cpp must open exactly one file (the crash report)" >&2
   exit 1
 }
+# The extracted receiver headers open no files at all.
+forbid -q 'fopen\|CreateFile\|ofstream' "$obs_output" "$receiver_log"
 # An idle phone must not be mistaken for a dead one: the wait for the next
 # header has its own, longer limit than the wait for the rest of a packet.
 grep -q 'kHeaderIdleTimeoutMs = 15' "$receiver"
@@ -151,7 +156,7 @@ grep -q 'g_stopRequested.load()' "$receiver"
 grep -q 'kWaitSliceMs' "$receiver"
 grep -q 'while (!g_stopRequested.load())' "$receiver"
 # T5.5: the relay announces the size from the SPS, not a fixed 4K.
-grep -q 'HevcAccessUnitDimensions' "$receiver"
-if grep -q 'codecpar->width = 3840' "$receiver"; then echo "relay must use the SPS size" >&2; exit 1; fi
+grep -q 'HevcAccessUnitDimensions' "$obs_output"
+if grep -q 'codecpar->width = 3840' "$receiver" "$obs_output"; then echo "relay must use the SPS size" >&2; exit 1; fi
 # A dead Apple USB service must not hold the switch to Wi-Fi for about 5 s.
 grep -q 'usbmuxd_answers() ? usbmuxd_get_device_list' "$receiver"
