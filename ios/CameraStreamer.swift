@@ -927,7 +927,10 @@ final class CameraStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         // A new Windows receiver can attach at any time. Include VPS/SPS/PPS
         // with every parsed IDR even if its attachment incorrectly says NotSync.
         if containsRandomAccessPicture {
+            // Room for VPS/SPS/PPS (a few hundred bytes) plus the IDR, so
+            // appending the IDR does not reallocate.
             var parameterSets = Data()
+            parameterSets.reserveCapacity(encodedAccessUnit.count + 1024)
             for index in 0..<parameterSetCount {
                 if index > 0 {
                     let nextStatus = CMVideoFormatDescriptionGetHEVCParameterSetAtIndex(
@@ -944,7 +947,7 @@ final class CameraStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
                 }
                 if let parameterSetPointer, parameterSetSize > 0 {
                     parameterSets.append(contentsOf: [0x00, 0x00, 0x00, 0x01])
-                    parameterSets.append(Data(bytes: parameterSetPointer, count: parameterSetSize))
+                    parameterSets.append(parameterSetPointer, count: parameterSetSize)
                 }
             }
             parameterSets.append(encodedAccessUnit)
