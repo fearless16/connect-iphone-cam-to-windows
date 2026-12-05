@@ -64,7 +64,19 @@ Rule IDs stay in `docs/` and `tests/`, where they are the index into the rules.
 
 ### R4 findings
 
-Filled in by R4.
+Per-frame cost at 4K60 (about 83 KB per access unit at 40 Mbps, one IDR per second):
+
+| Path | Finding | Action |
+|---|---|---|
+| `LengthPrefixedHEVC.convert` | Reserves the output once and appends each NAL straight from the source buffer; the contiguous-block case parses in place with no copy | None needed |
+| `LengthPrefixedHEVC.containsIDR` | Stops at the first slice NAL; never walks the slice payload | None needed |
+| `CameraStreamer.writeAnnexB`, IDR only | Each parameter set went through a temporary `Data` before being appended (3 extra allocations per IDR), and appending the IDR to a small buffer could reallocate it | Fixed: append straight from the format-description pointer, and reserve room for the IDR plus its parameter sets before the loop. Output bytes are unchanged |
+| `CameraStreamer.writeAnnexB`, IDR only | Prepending VPS/SPS/PPS copies the IDR once (about once per second) | Left alone: removing it means changing the converter's API for well under 1 ms per second |
+| `StreamSender.send` | Header + frame are joined into one `Data`: one copy of every frame (about 5 MB/s) | Left alone: one packet per send keeps framing and the send queue's byte accounting simple; the copy costs well under 1 ms per second |
+| Receiver `read_exact` | Reads straight into the FFmpeg packet buffer | None needed |
+| Receiver `av_new_packet` | One heap allocation per frame | Left alone: frame sizes vary up to the protocol limit, so a fixed-size pool would hold far more memory than it saves |
+| `ObsUdpRelay::Write` | Reuses one output packet and takes a reference, not a copy; the SPS size is parsed only at join points | None needed |
+| Receiver STAT and logging | One STAT line every 120 frames (2 s); no per-frame log lines | None needed |
 
 ## Validation for every branch
 
@@ -80,4 +92,4 @@ Filled in by R4.
 | R1 | `refactor/remove-dead-code` | DONE locally: check.sh 33 pass / 0 fail / 10 skip; boundary contract fails on 5 seeded violations. CI pending |
 | R2 | `refactor/plain-comments` | DONE locally: 19 files, comment lines only; check.sh 33 pass / 0 fail / 10 skip. CI pending |
 | R3 | `refactor/split-modules` | DONE locally: enums in `ios/StreamPreset.swift`; OBS output in `windows/obs_output.h`, `log_line` in `windows/receiver_log.h`; contracts repointed and fail on 8 seeded violations; `receiver.exe` links locally and e2e passes 15/15 scenarios (incl. 45 s soak); check.sh 33 pass / 0 fail / 10 skip. CI pending (Swift, xcodebuild) |
-| R4 | `refactor/optimize` | TODO |
+| R4 | `refactor/optimize` | DONE locally: one change (IDR parameter sets appended without temporary `Data`, buffer reserved once), output bytes unchanged; findings above; check.sh 33 pass / 0 fail / 10 skip. CI pending (Swift compile, xcodebuild) |
