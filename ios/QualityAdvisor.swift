@@ -1,6 +1,6 @@
 import Foundation
 
-// Pure logic for the adaptive bit rate (T5.8, gate G14). No I/O and no app or
+// Pure logic for the adaptive bit rate. No I/O and no app or
 // SDK types beyond Foundation, so it compiles and is tested on its own.
 
 /// What the link did during one 2-second window.
@@ -13,7 +13,7 @@ struct LinkWindow {
     var rttVarMs: Double
     /// Retransmitted bytes / sent bytes, 0 when nothing was sent.
     var retransmitRatio: Double
-    /// Reserved for the quality advisor (T5.7); the controller does not use it.
+    /// Reserved for the quality advisor; the controller does not use it.
     var thermal: ProcessInfo.ThermalState
 }
 
@@ -48,7 +48,7 @@ struct BitrateController {
 }
 
 /// A recommendation to move to another preset. The app only shows it; the user
-/// decides (T5.7). Indexes are positions in the 60 fps presets, 720p first.
+/// decides. Indexes are positions in the 60 fps presets, 720p first.
 enum Advice: Equatable {
     case down(toIndex: Int, reason: String)
     case up(toIndex: Int, reason: String)

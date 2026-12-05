@@ -1,6 +1,6 @@
 import Foundation
 
-// Pure rules for the background effect (T5.12). No I/O and no SDK types beyond
+// Pure rules for the background effect. No I/O and no SDK types beyond
 // Foundation, so it compiles and is tested on its own. The effect never reads or
 // changes the preset, frame rate or bit rate.
 

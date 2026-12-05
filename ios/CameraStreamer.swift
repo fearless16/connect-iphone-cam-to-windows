@@ -24,8 +24,8 @@ enum OutputOrientation: String {
     var rotationAngle: CGFloat { self == .portrait ? 90 : 0 }
 }
 
-/// Output quality presets (gate G8 prime): the 60 fps ladder, plus Cinematic at
-/// 30 fps, Apple's limit for it (gate G11). The chosen preset sets the camera,
+/// Output quality presets: the 60 fps ladder, plus Cinematic at 30 fps,
+/// Apple's limit for it. The chosen preset sets the camera,
 /// the capture format and the encoder bit rate; it never changes the wire format.
 enum StreamPreset: String, CaseIterable {
     case p720 = "720p60"
@@ -34,7 +34,7 @@ enum StreamPreset: String, CaseIterable {
     case cinematic1080 = "Cinematic 1080p30"
     case cinematic2160 = "Cinematic 4K30"
 
-    /// The 60 fps presets, lowest first. The quality advisor (T5.7) steps only along these.
+    /// The 60 fps presets, lowest first. The quality advisor steps only along these.
     static let ladder: [StreamPreset] = [.p720, .p1080, .p2160]
 
     static let preferenceKey = "stream.preset"
@@ -44,7 +44,7 @@ enum StreamPreset: String, CaseIterable {
         return preset
     }
 
-    /// T5.9: Cinematic Video runs on the rear Dual Wide camera only.
+    /// Cinematic Video runs on the rear Dual Wide camera only.
     var isCinematic: Bool { self == .cinematic1080 || self == .cinematic2160 }
     var width: Int {
         switch self {
@@ -71,8 +71,8 @@ enum StreamPreset: String, CaseIterable {
         }
     }
 
-    /// Average bit rates in bits per second (gate G8 prime). Peak = average / 4 bytes per 1 s.
-    /// Cinematic uses the rate of the same size (G8 prime).
+    /// Average bit rates in bits per second. Peak = average / 4 bytes per 1 s.
+    /// Cinematic uses the rate of the same size.
     var bitRates: (usb: Int, wifi: Int) {
         switch self {
         case .p720: return (usb: 10_000_000, wifi: 8_000_000)
@@ -105,10 +105,10 @@ final class CameraStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     private var activePreset = StreamPreset.stored
     private var linkIsWiFi = false
     private var bitRateFailureReported = false
-    // T5.8: the adapted target while the link is struggling; nil means the full
+    // Adaptive bit rate: the adapted target while the link is struggling; nil means the full
     // preset rate. Protected by encoderStateLock.
     private var liveBitRate: Int?
-    // G4: HEVC runs only while a PC receiver is connected; the preview stays
+    // HEVC runs only while a PC receiver is connected; the preview stays
     // live. Less heat and battery over a long session. Protected by
     // encoderStateLock; set from the sender's connection callback.
     private var receiverWantsVideo = false
@@ -117,7 +117,7 @@ final class CameraStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     private var videoPausedUptime: TimeInterval?
     private var encoderIsStale = false
     private static let encoderStaleAfterSeconds: TimeInterval = 1
-    // T5.8: link-window state. Accessed only on sessionQueue. The window's drops
+    // Adaptive bit rate: link-window state. Accessed only on sessionQueue. The window's drops
     // and queue wait arrive with each StreamSender.LinkStats reading.
     private var bitrateController = BitrateController()
     private var presetAdvisor = PresetAdvisor()
@@ -140,12 +140,12 @@ final class CameraStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     private var activeOutputOrientation: OutputOrientation = .landscape
     private var notificationTokens: [NSObjectProtocol] = []
     private var pressureObservation: NSKeyValueObservation?
-    // T5.9: the "too dark" scene status while a Cinematic preset runs. sessionQueue.
+    // The "too dark" scene status while a Cinematic preset runs. sessionQueue.
     private var cinematicSceneObservation: NSKeyValueObservation?
     private let sender = StreamSender()
-    // T6.1: hands the previous run's crash report to the PC once. Off the video path.
+    // Hands the previous run's crash report to the PC once. Off the video path.
     private let crashReports = CrashReportService()
-    // T5.12: Apple person segmentation. Independent of the preset and bit rate.
+    // Background blur/remove: Apple person segmentation. Independent of the preset and bit rate.
     private let background = BackgroundEffect()
     private var frameNumber: UInt32 = 0
     private var encodedFrameNumber: UInt32 = 0
@@ -169,11 +169,11 @@ final class CameraStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     private var usbFPS = 0.0
     private var captureDropCount: UInt64 = 0
     private var encoderDropCount: UInt64 = 0
-    // T5.12: frames left out because their background was not ready in time.
+    // Background effect: frames left out because their background was not ready in time.
     private var backgroundSkipCount: UInt64 = 0
     private var malformedAccessUnitDropCount: UInt64 = 0
     private var transportDropCount: UInt64 = 0
-    // T2.2: encode latency = now - capture PTS (host clock); queue latency comes from StreamSender.
+    // Encode latency = now - capture PTS (host clock); queue latency comes from StreamSender.
     private var windowMaxEncodeLatencyMs = 0.0
     private var shownEncodeLatencyMs = 0.0
     private var shownQueueLatencyMs = 0.0
@@ -302,7 +302,7 @@ final class CameraStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         // session preset is allowed to replace that format with its default.
         session.sessionPreset = .inputPriority
 
-        // T5.9: a stored Cinematic preset starts on the Dual Wide camera; without
+        // A stored Cinematic preset starts on the Dual Wide camera; without
         // one, start at 4K60 on the Wide camera.
         if currentPreset().isCinematic, Self.captureDevice(for: currentPreset()) == nil {
             setActivePreset(.p2160)
@@ -370,7 +370,7 @@ final class CameraStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         var preset = currentPreset()
         var configured = applyFormat(preset, to: device) && applyCinematic(preset)
         if !configured, preset.isCinematic, let wide = Self.captureDevice(for: .p2160) {
-            // T5.9: never leave the app without a camera because Cinematic failed.
+            // Never leave the app without a camera because Cinematic failed.
             report("\(preset.rawValue) unavailable • starting at 4K60")
             preset = .p2160
             setActivePreset(preset)
@@ -462,7 +462,6 @@ final class CameraStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     /// when the user taps the button, never per frame, and does not touch the
     /// capture session or the stream. Call it from the main queue; the text is
     /// delivered on the main queue.
-    // T5.2
     func capabilityReport(completion: @escaping (String) -> Void) {
         dispatchPrecondition(condition: .onQueue(.main))
         // UIDevice is main-actor state, so read it before hopping queues.
@@ -473,12 +472,12 @@ final class CameraStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         }
     }
 
-    // MARK: - T5.4 quality presets (gate G8 prime)
+    // MARK: - Quality presets
     /// The preset in use changed (or a requested change was refused). Main queue.
     var onPresetChanged: ((StreamPreset) -> Void)?
     /// Presets this iPhone has a matching capture format for. Main queue.
     var onPresetAvailability: (([StreamPreset]) -> Void)?
-    /// A recommended preset and a short reason (T5.7). The app only shows it;
+    /// A recommended preset and a short reason. The app only shows it;
     /// the user taps Switch. Main queue.
     var onAdvice: ((StreamPreset, String) -> Void)?
 
@@ -513,7 +512,7 @@ final class CameraStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         if changed || adapted { applyLiveBitRate() }
     }
 
-    // MARK: - T5.8 adaptive bit rate (gate G14)
+    // MARK: - Adaptive bit rate
     /// Folds one 2-second link reading into the live bit rate. The resolution is
     /// never changed here, and the rate stays within 50-100% of the preset.
     private func handleLinkStats(_ stats: StreamSender.LinkStats) {
@@ -542,7 +541,7 @@ final class CameraStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         recommendPreset(from: preset, overWiFi: overWiFi, bitrate: next, target: target, window: window)
     }
 
-    /// Suggests another preset when the link or the phone cannot keep up (T5.7).
+    /// Suggests another preset when the link or the phone cannot keep up.
     /// It only publishes the suggestion; the resolution changes only when the
     /// user chooses it.
     private func recommendPreset(from preset: StreamPreset, overWiFi: Bool, bitrate: Int, target: Int,
@@ -623,7 +622,7 @@ final class CameraStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
                 return
             }
             let previousPreset = self.currentPreset()
-            // T5.9: entering or leaving Cinematic swaps the camera input inside the
+            // Entering or leaving Cinematic swaps the camera input inside the
             // same transaction. The video output, the encoder session owner and the
             // PC connection stay.
             let switched = device.uniqueID != previous.uniqueID
@@ -673,7 +672,7 @@ final class CameraStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         encoderStateLock.unlock()
     }
 
-    // MARK: - T5.12 Background
+    // MARK: - Background
     var onBackgroundChanged: ((BackgroundMode) -> Void)?
 
     /// Main queue. Changes only what is drawn behind the person: never the camera
@@ -710,7 +709,7 @@ final class CameraStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         DispatchQueue.main.async { [weak self] in self?.onPresetAvailability?(available) }
     }
 
-    // T3.1: Wi-Fi streaming is opt-in and off by default (G7 option A).
+    // Wi-Fi streaming is opt-in and off by default.
     static let wifiPreferenceKey = "stream.wifiEnabled"
 
     static var isWiFiEnabledStored: Bool {
@@ -817,7 +816,7 @@ final class CameraStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
             ("bitrate", VTSessionSetProperty(enc, key: kVTCompressionPropertyKey_AverageBitRate, value: NSNumber(value: target))),
             ("rate limit", VTSessionSetProperty(enc, key: kVTCompressionPropertyKey_DataRateLimits, value: rateLimit)),
             ("frame rate", VTSessionSetProperty(enc, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: NSNumber(value: currentPreset().frameRate))),
-            // G3: a keyframe every second halves the worst-case recovery and
+            // A keyframe every second halves the worst-case recovery and
             // OBS join time. The duration cap keeps it at 1 s at any frame rate.
             ("keyframe interval", VTSessionSetProperty(enc, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: NSNumber(value: 60))),
             ("keyframe duration", VTSessionSetProperty(enc, key: kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, value: NSNumber(value: 1))),
@@ -876,7 +875,7 @@ final class CameraStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         }
         let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
         recordSensorFrame(pts)
-        // G4: no PC, no encoding. Capture liveness above still counts frames.
+        // No PC, no encoding. Capture liveness above still counts frames.
         guard receiverWantsVideoNow() else { return }
         if encoderNeedsRebuild(width: width, height: height) {
             invalidateEncoder(reason: nil)
@@ -889,7 +888,7 @@ final class CameraStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
             encode(px, pts: pts, with: activeEncoder)
             return
         }
-        // T5.12: the background is drawn on its own queue, so it never holds up
+        // The background is drawn on its own queue, so it never holds up
         // the camera. Before the forced keyframe is consumed: a skipped frame keeps it.
         background.process(px, at: CMTimeGetSeconds(pts)) { [weak self] frame in
             guard let self else { return }
@@ -1122,7 +1121,7 @@ final class CameraStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         return false
     }
 
-    // MARK: - T5.9 Cinematic mode (gate G11)
+    // MARK: - Cinematic mode
     /// The rear camera each preset runs on: Cinematic needs the Dual Wide camera.
     private static func captureDevice(for preset: StreamPreset) -> AVCaptureDevice? {
         AVCaptureDevice.default(preset.isCinematic ? .builtInDualWideCamera : .builtInWideAngleCamera,

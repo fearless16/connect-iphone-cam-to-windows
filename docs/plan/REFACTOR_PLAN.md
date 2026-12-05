@@ -78,6 +78,6 @@ Filled in by R4.
 | Step | Branch | Status |
 |---|---|---|
 | R1 | `refactor/remove-dead-code` | DONE locally: check.sh 33 pass / 0 fail / 10 skip; boundary contract fails on 5 seeded violations. CI pending |
-| R2 | `refactor/plain-comments` | TODO |
+| R2 | `refactor/plain-comments` | DONE locally: 19 files, comment lines only; check.sh 33 pass / 0 fail / 10 skip. CI pending |
 | R3 | `refactor/split-modules` | TODO |
 | R4 | `refactor/optimize` | TODO |

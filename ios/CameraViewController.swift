@@ -19,7 +19,7 @@ final class CameraViewController: UIViewController {
     private let backgroundControl = UISegmentedControl(items: BackgroundMode.allCases.map(\.title))
     private var didStart = false
     private var confirmedOutputOrientation: OutputOrientation = .landscape
-    // T5.9: Cinematic controls, shown only while a Cinematic preset runs.
+    // Cinematic controls, shown only while a Cinematic preset runs.
     private let focusView = UIView()
     private let cinematicRow = UIStackView()
     private let apertureSlider = UISlider()
@@ -41,7 +41,7 @@ final class CameraViewController: UIViewController {
         view.backgroundColor = .black
         previewLayer.videoGravity = .resizeAspectFill
         view.layer.addSublayer(previewLayer)
-        // T5.9: taps on the preview set the Cinematic focus. The view sits under
+        // Taps on the preview set the Cinematic focus. The view sits under
         // every control, so taps on the controls never reach it.
         focusView.translatesAutoresizingMaskIntoConstraints = false
         focusView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(previewTapped(_:))))
@@ -84,7 +84,7 @@ final class CameraViewController: UIViewController {
         orientationControl.addTarget(self, action: #selector(outputOrientationChanged), for: .valueChanged)
         view.addSubview(orientationControl)
 
-        // T5.4: output quality preset (720p / 1080p / 4K at 60 fps; T5.9 Cinematic at 30 fps).
+        // Output quality preset (720p / 1080p / 4K at 60 fps; Cinematic at 30 fps).
         presetControl.selectedSegmentIndex = StreamPreset.allCases.firstIndex(of: confirmedPreset) ?? 0
         presetControl.selectedSegmentTintColor = .systemBlue
         presetControl.backgroundColor = UIColor.black.withAlphaComponent(0.6)
@@ -93,7 +93,7 @@ final class CameraViewController: UIViewController {
         presetControl.addTarget(self, action: #selector(presetChanged), for: .valueChanged)
         view.addSubview(presetControl)
 
-        // T5.2: one-shot device capability report, read-only.
+        // One-shot device capability report, read-only.
         var capabilitiesConfig = UIButton.Configuration.plain()
         capabilitiesConfig.title = "Capabilities"
         capabilitiesConfig.baseForegroundColor = .white
@@ -105,7 +105,7 @@ final class CameraViewController: UIViewController {
         capabilitiesButton.addTarget(self, action: #selector(showCapabilities), for: .touchUpInside)
         view.addSubview(capabilitiesButton)
 
-        // T3.1: Wi-Fi streaming is opt-in and off by default. The switch talks to
+        // Wi-Fi streaming is opt-in and off by default. The switch talks to
         // CameraStreamer only.
         let wifiLabel = UILabel()
         wifiLabel.text = "Wi-Fi"
@@ -123,7 +123,7 @@ final class CameraViewController: UIViewController {
         wifiRow.backgroundColor = UIColor.black.withAlphaComponent(0.6)
         wifiRow.layer.cornerRadius = 10
         wifiRow.translatesAutoresizingMaskIntoConstraints = false
-        // T5.7: a recommendation only. The user taps Switch; the app never
+        // The quality advisor gives a recommendation only. The user taps Switch; the app never
         // changes the resolution by itself.
         adviceLabel.textColor = .white
         adviceLabel.font = .preferredFont(forTextStyle: .subheadline)
@@ -158,7 +158,7 @@ final class CameraViewController: UIViewController {
             adviceBanner.bottomAnchor.constraint(equalTo: capabilitiesButton.topAnchor, constant: -10),
         ])
         view.addSubview(wifiRow)
-        // T5.12: background of the stream (the preview stays the plain camera).
+        // Background of the stream (the preview stays the plain camera).
         // Independent of the quality preset above it.
         backgroundControl.selectedSegmentIndex = BackgroundMode.allCases.firstIndex(of: .stored) ?? 0
         backgroundControl.selectedSegmentTintColor = .systemBlue
@@ -167,7 +167,7 @@ final class CameraViewController: UIViewController {
         backgroundControl.translatesAutoresizingMaskIntoConstraints = false
         backgroundControl.addTarget(self, action: #selector(backgroundChanged), for: .valueChanged)
         view.addSubview(backgroundControl)
-        // T5.9: simulated aperture, applied through CameraStreamer only.
+        // Simulated aperture, applied through CameraStreamer only.
         apertureLabel.textColor = .white
         apertureLabel.font = .monospacedDigitSystemFont(ofSize: 15, weight: .semibold)
         apertureSlider.addTarget(self, action: #selector(apertureChanged), for: .valueChanged)
@@ -366,7 +366,7 @@ final class CameraViewController: UIViewController {
     }
 }
 
-/// Read-only, copyable text of the capability report (T5.2).
+/// Read-only, copyable text of the capability report.
 private final class CapabilityReportViewController: UIViewController {
 
     private let text: String

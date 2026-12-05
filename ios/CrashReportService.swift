@@ -2,10 +2,10 @@ import Foundation
 import MetricKit
 import Network
 
-/// T6.1: keeps the newest crash report from the previous run and hands it to the
+/// Keeps the newest crash report from the previous run and hands it to the
 /// PC once. MetricKit delivers crash diagnostics on the next launch, so nothing
 /// runs while streaming. The listener on port 12347 exists only while a report is
-/// waiting, follows the same USB-only / Wi-Fi opt-in rule as the stream (D4), and
+/// waiting, follows the same USB-only / Wi-Fi opt-in rule as the stream, and
 /// is closed again after the PC acknowledges. It never touches the video path.
 final class CrashReportService: NSObject, MXMetricManagerSubscriber {
 
@@ -84,7 +84,7 @@ final class CrashReportService: NSObject, MXMetricManagerSubscriber {
         guard started, listener == nil, store.pending != nil else { return }
         let tcpOptions = NWProtocolTCP.Options()
         let params = NWParameters(tls: nil, tcp: tcpOptions)
-        // D4: without the Wi-Fi opt-in, refuse every non-USB interface.
+        // Without the Wi-Fi opt-in, refuse every non-USB interface.
         if !wifiEnabled { params.prohibitedInterfaceTypes = [.wifi, .cellular] }
         params.allowLocalEndpointReuse = true
         let newListener: NWListener

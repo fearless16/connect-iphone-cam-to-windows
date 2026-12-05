@@ -3,7 +3,7 @@
 // Pure consumer-side rules for the receiver's 4K60 GPU ring (--gpu-ring).
 // The OBS source (windows/obs_gpu_source/) uses these to decide which ring
 // slots to take each OBS frame and when to re-attach to a new producer.
-// C++ standard headers only (R-ARCH-4); tested by tests/gpu_ring_reader_test.cpp.
+// C++ standard headers only; tested by tests/gpu_ring_reader_test.cpp.
 //
 // The producer hands a slot to the consumer by releasing its keyed mutex with
 // the consumer key and only then writing the slot's sequence number. A slot

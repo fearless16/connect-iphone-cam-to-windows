@@ -1,7 +1,7 @@
 #pragma once
 
 // Which way receiver.exe reaches the phone next in its default (automatic)
-// mode: USB first, Wi-Fi as the standby. C++ standard headers only (R-ARCH-4);
+// mode: USB first, Wi-Fi as the standby. C++ standard headers only;
 // tested by tests/transport_failover_test.cpp.
 //
 // USB that fails outright is the easy case. The one that stops a live stream

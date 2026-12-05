@@ -2,7 +2,7 @@
 
 // Producer-side rules for receiver.exe --gpu-ring: which decoded frames go into
 // the shared GPU ring, when to take the ring down, and when to try setting it
-// up again after a failure. C++ standard headers only (R-ARCH-4); tested by
+// up again after a failure. C++ standard headers only; tested by
 // tests/gpu_ring_publish_gate_test.cpp. GpuFramePublisher does the D3D11 work.
 //
 // The ring textures are 3840x2160 NV12, and the OBS GPU source accepts nothing
