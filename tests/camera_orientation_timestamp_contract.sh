@@ -8,6 +8,11 @@ view_controller="$2"
 app_icon="$3"
 project="$4"
 receiver="$5"
+# The OBS output classes and the log helper live beside receiver.cpp.
+obs_output="$(dirname "$receiver")/obs_output.h"
+receiver_log="$(dirname "$receiver")/receiver_log.h"
+# The orientation and preset enums live beside the streamer.
+presets="$(dirname "$streamer")/StreamPreset.swift"
 
 # Protocol timestamps must come from one monotonic clock and never regress,
 # even when VideoToolbox delivers a delayed callback after recovery.
@@ -19,7 +24,10 @@ forbid -q 'timestampUs: presentationTimestampUs(sampleBuffer)' "$streamer"
 
 # Portrait is an explicit persisted output choice; changing it only rotates the
 # video-data connection and rebuilds the encoder for the new buffer dimensions.
-grep -q 'enum OutputOrientation' "$streamer"
+grep -q 'enum OutputOrientation' "$presets"
+grep -q 'static let preferenceKey = "camera.outputOrientation"' "$presets"
+# The enums file must be compiled into the app.
+grep -q 'StreamPreset.swift in Sources' "$project"
 grep -q 'UserDefaults.standard' "$streamer"
 grep -q 'func setOutputOrientation' "$streamer"
 grep -q 'isVideoRotationAngleSupported' "$streamer"
@@ -57,12 +65,12 @@ grep -q 'ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon' "$project"
 # A stale or recovered sender must never underflow unsigned arithmetic or make
 # MPEG-TS packet timestamps regress.
 # G5: relay timeline follows PC arrival time
-grep -q 'ArrivalTimestampClock' "$receiver"
-grep -q 'arrival_clock_.Stamp(arrivalUs)' "$receiver"
+grep -q 'ArrivalTimestampClock' "$obs_output"
+grep -q 'arrival_clock_.Stamp(arrivalUs)' "$obs_output"
 grep -q 'relay->Write(\*packet, arrivalUs, accessUnit)' "$receiver"
-grep -q 'last_mux_pts_' "$receiver"
-grep -q 'std::max(candidatePts, last_mux_pts_ + 1)' "$receiver"
-forbid -q 'timestampUs - first_timestamp_us_' "$receiver"
+grep -q 'last_mux_pts_' "$obs_output"
+grep -q 'std::max(candidatePts, last_mux_pts_ + 1)' "$obs_output"
+forbid -q 'timestampUs - first_timestamp_us_' "$receiver" "$obs_output" "$receiver_log"
 
 # Review fix: the mach timebase is constant for the process; never query it per frame.
 grep -q 'static let machTimebase' "$streamer"

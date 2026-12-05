@@ -4,6 +4,8 @@ set -eu
 forbid() { if grep "$@"; then echo "forbidden pattern present: $*" >&2; exit 1; fi; }
 
 source="$1"
+# The quality presets live beside the streamer.
+presets="$(dirname "$source")/StreamPreset.swift"
 
 grep -q 'CVPixelBufferGetWidth' "$source"
 grep -q 'VTCompressionSessionPrepareToEncodeFrames' "$source"
@@ -150,19 +152,19 @@ hdr_line=$(grep -n 'device.isVideoHDREnabled = false' "$source" | head -n1 | cut
 # T5.4: the rate comes from the preset and transport; 4K over USB keeps the
 # previous 40 Mbps average and 10 MB/s limit.
 grep -q 'AverageBitRate, value: NSNumber(value: target)' "$source"
-grep -q 'case .p2160: return (usb: 40_000_000, wifi: 25_000_000)' "$source"
+grep -q 'case .p2160: return (usb: 40_000_000, wifi: 25_000_000)' "$presets"
 grep -q '\[NSNumber(value: target / 4), NSNumber(value: 1)\] as CFArray' "$source"
 # T5.4: the other G8 prime rates and the 60 fps presets.
-grep -q 'case .p720: return (usb: 10_000_000, wifi: 8_000_000)' "$source"
-grep -q 'case .p1080: return (usb: 20_000_000, wifi: 15_000_000)' "$source"
+grep -q 'case .p720: return (usb: 10_000_000, wifi: 8_000_000)' "$presets"
+grep -q 'case .p1080: return (usb: 20_000_000, wifi: 15_000_000)' "$presets"
 # G11: every preset is 60 fps except Cinematic, which is 30 fps (Apple's limit).
-grep -q 'var frameRate: Int { isCinematic ? 30 : 60 }' "$source"
-grep -q 'var isCinematic: Bool { self == .cinematic1080 || self == .cinematic2160 }' "$source"
+grep -q 'var frameRate: Int { isCinematic ? 30 : 60 }' "$presets"
+grep -q 'var isCinematic: Bool { self == .cinematic1080 || self == .cinematic2160 }' "$presets"
 # T5.9: Cinematic is applied on the camera input, on the Dual Wide camera only,
 # and the quality advisor never steps into or out of a Cinematic preset.
 grep -q 'isCinematicVideoCaptureEnabled' "$source"
 grep -q 'preset.isCinematic ? .builtInDualWideCamera : .builtInWideAngleCamera' "$source"
-grep -q 'static let ladder: \[StreamPreset\] = \[.p720, .p1080, .p2160\]' "$source"
+grep -q 'static let ladder: \[StreamPreset\] = \[.p720, .p1080, .p2160\]' "$presets"
 grep -q 'StreamPreset.ladder.firstIndex(of: preset)' "$source"
 # T5.4: switching presets keeps the PC connection: setPreset never rebinds
 # the listener and always asks for a new join point.
