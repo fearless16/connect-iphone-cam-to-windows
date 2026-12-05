@@ -1,7 +1,7 @@
 #pragma once
 
-// GPU-only hand-off between the USB/HEVC receiver and the Media Foundation
-// source loaded by Windows Frame Server. No pixels belong in this mapping:
+// GPU-only hand-off between receiver.exe (--gpu-ring) and the OBS GPU source
+// (windows/obs_gpu_source/). No pixels belong in this mapping:
 // 4K NV12 at 60 fps is roughly 746 MB/s before any extra copies.
 #include <cstdint>
 #include <windows.h>
@@ -22,7 +22,7 @@ struct AdapterIdentity {
 };
 
 struct FrameSlot {
-    // Duplicated into the Frame Server process with DuplicateHandle. It names
+    // Duplicated into the OBS process with DuplicateHandle. It names
     // an NV12 D3D11 texture created with SHARED_KEYEDMUTEX.
     uint64_t shared_texture_handle;
     uint64_t producer_key;

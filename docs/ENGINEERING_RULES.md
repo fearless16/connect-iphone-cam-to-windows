@@ -27,9 +27,9 @@ passed. Report it.
 | R-ARCH-2 | `shared/StreamHeader.swift` is the only Swift mirror of the protocol. It is Foundation-only and must match the C header in magic, size, codec IDs, and byte layout. The TCP port (12345) must match between `StreamSender.port` and `DEVICE_PORT`. **(observed; enforcement proposed)** | `protocol_parity_contract.sh`, golden vector in `protocol_selftest.cpp` + `stream_header_test.swift` |
 | R-ARCH-3 | iOS layering: `AppDelegate` → `SceneDelegate` → `CameraViewController` → `CameraStreamer` → `StreamSender` → `StreamHeader`. The UI never references the transport. Only `StreamSender` frames packets. `StreamSender` imports only Foundation and Network. **(observed)** | `architecture_boundary_contract.sh` |
 | R-ARCH-4 | Pure logic lives in standalone units that compile without the app or SDKs: `ios/LengthPrefixedHEVC.swift` (Foundation/CoreMedia), `ios/QualityAdvisor.swift`, `ios/CrashReportStore.swift`, `ios/BackgroundOptions.swift` and `ios/CaptureStallPolicy.swift` (Foundation only), and `windows/relay_timestamp.h`, `relay_recovery.h`, `hevc_access_unit.h`, `hevc_sps.h`, `stream_timing.h`, `wifi_discovery.h`, `crash_report.h`, `obs_tcp_flow.h`, `obs_decoder_cap.h`, `gpu_ring_reader.h`, `gpu_ring_publish_gate.h`, `transport_failover.h` (C++ standard headers only). New pure logic goes into a unit like these, with a runtime test. **(observed)** | `architecture_boundary_contract.sh`, runtime tests |
-| R-ARCH-5 | The supported Windows product is `receiver.exe` (`receiver.cpp` + `gpu_frame_publisher.*`) plus the optional OBS source plugin `windows/obs_gpu_source/` ("iPhone 4K60 (GPU)"). Neither may depend on archived prototype code. The sole exception is `mf_virtual_camera/gpu_frame_transport.h` (debt D1). The plugin only reads the `--gpu-ring` ring: from this repo it includes only `gpu_ring_reader.h` and that layout header, never FFmpeg, usbmux, or receiver code, and `receiver.exe` never includes libobs. **(observed)** | `architecture_boundary_contract.sh` |
-| R-ARCH-6 | Archived prototypes are not built by default, not run in CI, and not extended: `windows/virtual_camera.cpp`, `directshow_compat*.h`, `frame_store.h`, `iphonecamera.def`, `windows/mf_virtual_camera/`. **(observed)** | `architecture_boundary_contract.sh`, `windows_ci_contract.sh` |
-| R-ARCH-7 | `third_party/VCamSample/` is vendored reference material. Never edit it, and never reference it from a build. **(observed)** | `architecture_boundary_contract.sh` (references only; edits need review) |
+| R-ARCH-5 | The supported Windows product is `receiver.exe` (`receiver.cpp` + `gpu_frame_publisher.*`) plus the optional OBS source plugin `windows/obs_gpu_source/` ("iPhone 4K60 (GPU)"). Both share the ring layout in `windows/gpu_frame_transport.h`. The plugin only reads the `--gpu-ring` ring: from this repo it includes only `gpu_ring_reader.h` and `gpu_frame_transport.h`, never FFmpeg, usbmux, or receiver code, and `receiver.exe` never includes libobs. **(observed)** | `architecture_boundary_contract.sh` |
+| R-ARCH-6 | The DirectShow / Media Foundation virtual-camera prototype was removed on 2026-12-06 (`windows/virtual_camera.cpp`, `directshow_compat*.h`, `frame_store.h`, `iphonecamera.def`, `windows/mf_virtual_camera/`). It stays removed: none of those files exist and no build file names them. Reviving it is a human decision. **(observed)** | `architecture_boundary_contract.sh`, `windows_ci_contract.sh` |
+| R-ARCH-7 | The repo vendors no third-party source. `third_party/VCamSample/` was removed with the prototype; vendoring code again is a human decision, and nothing references `third_party/`. **(observed)** | `architecture_boundary_contract.sh` |
 
 ## Engineering rules (R-ENG)
 
@@ -73,7 +73,7 @@ timestamp is diagnostics only (`StreamTimingStats` skew).
 
 **R-ENG-PERF: 4K60 hot path** (observed)
 Applies to per-frame paths:
-- No disk writes (the receiver has none; `saveEncodedStream` stays `false`).
+- No per-frame disk writes. The receiver writes none, and the app writes only the one-file crash report.
 - No per-frame logging: statistics are rate-limited (`frames % 120`).
 - No unbounded queues: the sender is capped at `maxQueuedPackets = 8` and drops when full.
 - No CPU pixel copies on the GPU path.
@@ -92,7 +92,7 @@ Applies to per-frame paths:
 - Source contracts pin identifiers. If a change renames a pinned identifier, update the
   contract in the same change and say why.
 - Delete an assertion only when the behavior it guards is intentionally removed.
-- Every test file must run in CI **and** in `scripts/check.sh`, unless it is nested or archived (`test_registry_contract.sh`).
+- Every test file must run in CI **and** in `scripts/check.sh`, unless it is nested, that is run by another contract (`test_registry_contract.sh`).
 - Shell tests start with `#!/usr/bin/env sh` and `set -eu`, take file paths as arguments with
   defaults, and strip `\r` before parsing, because Windows checkouts are CRLF.
 - Never compile tests with `NDEBUG`.
@@ -104,7 +104,7 @@ Applies to per-frame paths:
 Update the user-facing docs in the same change when you change any of these:
 - CLI flags, ports, or OBS settings
 - setup steps
-- the supported/archived status of a component
+- whether a component is supported
 
 The user-facing docs are `README.md`, `docs/QUICKSTART.md`, `OBS-SETUP.md`, `docs/BACKDOOR.md`, and `docs/architecture.md`.
 
@@ -128,7 +128,7 @@ authentication. Do not weaken this default (`stream_sender_source_contract.sh`).
 ## Human-judgment decisions (stop and ask)
 
 - Any wire-format change: header fields, magic, size, codecs, or port. Old app builds break silently (D3).
-- Reviving, building, or extending an archived prototype (R-ARCH-6), or editing `third_party/`.
+- Reviving the removed virtual-camera prototype (R-ARCH-6), or vendoring third-party code (R-ARCH-7).
 - New dependencies, toolchains, CI platforms, or formatters/linters that reformat existing code.
 - Changing the 4K60/HEVC target, bitrate, or default receiver mode. Roadmap item 6 (background) was
   opened by the owner on 2026-12-03 (T5.12): Apple's own Vision/Core Image only, off by default, and
@@ -141,13 +141,13 @@ Do not copy these patterns. Fix them only when that is the task.
 
 | ID | Debt | Smallest correction |
 |---|---|---|
-| D1 | `windows/gpu_frame_publisher.h` includes `mf_virtual_camera/gpu_frame_transport.h`, so the supported code depends on the archived directory | Move the header to `windows/` and repoint both users (needs approval: it touches archived code) |
+| D1 | ~~`windows/gpu_frame_publisher.h` included `mf_virtual_camera/gpu_frame_transport.h`, so supported code depended on the archived directory~~ | Fixed 2026-12-06: the header moved to `windows/gpu_frame_transport.h` and the prototype was removed |
 | D2 | `ios/CameraStreamer.swift` (~1,690 lines; it grew from ~1,250 with T5.2–T5.8 and T2.7) owns capture, encode, recovery, telemetry, health, the watchdog, presets and bit rate adaptation | Add no new responsibilities. Extract pure logic into R-ARCH-4 units when touched. The capability report already moved to `ios/CapabilityReport.swift`; `StreamPreset`/`OutputOrientation` are the next candidates |
 | D3 | The wire header has no version field | Human decision. A version needs a coordinated app + receiver release |
 | D4 | USB-only by default; Wi-Fi is opt-in (G7-A) and unauthenticated while on. The newest connection replaces the current one | Human decision. A pairing PIN (G7 option B) needs a protocol change |
 | D5 | ~~The sender accepted frames up to `UInt32.max`, but the receiver rejects anything over 16 MiB~~ | Fixed by T1.7: `StreamSender.send` guards `StreamHeader.maxFrameSize` and requests a keyframe |
 | D6 | Source contracts are grep-based: they pin names and strings, not behavior | Prefer runtime tests for logic you can extract |
-| D7 | `scripts/build_*.sh` contain placeholder paths and are not used by CI | Use `scripts/build_receiver_msys2.sh` (mirrors CI) |
+| D7 | ~~`scripts/build_windows.sh` and `build_ios.sh` held placeholder paths and were not used by CI~~ | Fixed 2026-12-06: deleted. `scripts/build_receiver_msys2.sh` mirrors CI |
 | D8 | `receiver.cpp` mixes discovery, transport, relay, and decode | Extract `ObsUdpRelay` only when changing it |
 | D9 | No clang-format, SwiftLint, or `-Wall` in CI. Style is review-enforced | Human decision (reformat churn) |
 | D10 | ~~`gpu_frame_transport_contract_test.cpp` is archived, but `--gpu-ring` writes that layout~~ | Fixed: the OBS GPU source made `--gpu-ring` supported, so the test runs in CI and `scripts/check.sh` |

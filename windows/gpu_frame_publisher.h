@@ -7,7 +7,7 @@
 #include <wrl/client.h>
 
 #include "gpu_ring_publish_gate.h"
-#include "mf_virtual_camera/gpu_frame_transport.h"
+#include "gpu_frame_transport.h"
 
 struct AVFrame;
 
@@ -19,7 +19,7 @@ enum class GpuPublishResult {
 };
 
 // Owns the producer side of the 4K60 GPU ring. It is intentionally separate
-// from MF/OBS: receiver.exe remains the only process that talks to the phone.
+// from OBS: receiver.exe remains the only process that talks to the phone.
 class GpuFramePublisher final {
 public:
     GpuFramePublisher() = default;
@@ -28,7 +28,7 @@ public:
     GpuFramePublisher(const GpuFramePublisher&) = delete;
     GpuFramePublisher& operator=(const GpuFramePublisher&) = delete;
 
-    // `source_timestamp_us` is converted once per iPhone session into the MF
+    // `source_timestamp_us` is converted once per iPhone session into a
     // 100-nanosecond timebase, preserving the source cadence rather than wall
     // clock jitter. Never logs per frame: each failure or size change logs once.
     GpuPublishResult Publish(const AVFrame* frame, uint64_t source_timestamp_us);

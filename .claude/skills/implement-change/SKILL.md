@@ -42,7 +42,7 @@ Any modification to `ios/`, `shared/`, `protocol/`, `windows/`, `tests/`, `scrip
 | Change | Also update |
 |---|---|
 | New Swift file in the app | `ios/iPhoneCameraStream.xcodeproj/project.pbxproj`, in 4 places: `PBXBuildFile`, `PBXFileReference`, the `PBXGroup` children, and `PBXSourcesBuildPhase`. Follow the `LengthPrefixedHEVC.swift` entries, with the next unused `2A…`/`3A…` IDs |
-| New `.cpp` in `receiver.exe` | the `receiver` target in `windows/CMakeLists.txt`, the `g++` line in `build.yml` (Windows job), and `scripts/build_windows.sh` |
+| New `.cpp` in `receiver.exe` | the `receiver` target in `windows/CMakeLists.txt`, the `g++` line in `build.yml` (Windows job), and `scripts/build_receiver_msys2.sh` |
 | New test file | `build.yml` **and** `scripts/check.sh`. For C++ tests under `windows/`, also CTest in `windows/CMakeLists.txt` |
 | Renamed or removed identifier or log string | every contract that greps it (`Grep '<text>' tests/`) |
 | Wire-format change (approved) | `protocol/stream_protocol.h`, `shared/StreamHeader.swift`, both golden vectors, `protocol_parity_contract.sh`, sender + receiver, `docs/architecture.md` table |
@@ -51,7 +51,7 @@ Any modification to `ios/`, `shared/`, `protocol/`, `windows/`, `tests/`, `scrip
 
 ## Constraints
 - Never weaken, delete, or `!`-invert a contract assertion to get green (R-ENG-TEST).
-- Never edit `third_party/` or archived code, and never add dependencies, without approval.
+- Never revive the removed virtual-camera prototype, vendor third-party code, or add dependencies without approval.
 - Never commit or push unless the user asks.
 
 ## Output: final report

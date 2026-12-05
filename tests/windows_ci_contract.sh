@@ -47,12 +47,13 @@ grep -q 'name: obs-gpu-source' "$workflow"
 forbid -q 'mingw64' "$workflow"
 grep -q 'MSYSTEM_PREFIX' "$workflow"
 grep -q 'no runtime DLLs were copied next to receiver.exe' "$workflow"
-# libswscale is used only by the archived virtual camera.
+# The receiver never scales frames; libswscale was used only by the removed
+# virtual-camera prototype.
 forbid -q 'libswscale' "$workflow"
 
-# The only supported single-user Windows path is receiver.exe -> OBS UDP.
-# Archived DirectShow and Media Foundation prototypes must not consume normal CI
-# time or imply that a virtual-camera artifact is supported.
+# The supported Windows path is receiver.exe relaying to OBS. The removed
+# DirectShow and Media Foundation virtual camera must not come back into CI or
+# imply that a virtual-camera artifact is supported.
 forbid -q 'tests/virtual_camera_source_contract.sh' "$workflow"
 forbid -q 'tests/virtual_camera_contract_test.cpp' "$workflow"
 forbid -q '^  windows-virtual-camera:' "$workflow"

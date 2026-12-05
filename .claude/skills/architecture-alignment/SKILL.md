@@ -21,7 +21,7 @@ Answer each question with **evidence** (a `file:line`, a rule ID, or contract ou
 1. **Does this belong here?** Compare against the module map and "Where new functionality
    belongs". Pure logic → a standalone unit (R-ARCH-4). UI → never touches the transport (R-ARCH-3).
 2. **Do dependencies flow correctly?** List every new `import` or `#include`. Each must be in the
-   owner's "May depend on" column. Nothing supported may import archived code (R-ARCH-5/6).
+   owner's "May depend on" column. Nothing may bring back the removed virtual-camera prototype (R-ARCH-5/6).
 3. **Are boundaries and contracts preserved?** Check the wire format (R-ARCH-2), the
    keyframe/join semantics on **both** sides (R-ENG-RECOVER), header validation (R-ENG-INPUT),
    the timestamp clock (R-ENG-TIME), and the contracts that pin the touched code.

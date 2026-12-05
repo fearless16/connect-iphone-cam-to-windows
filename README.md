@@ -7,9 +7,6 @@ relays HEVC to OBS over loopback UDP. In OBS, add a Media Source with
 with input `tcp://127.0.0.1:12346` relays over loopback TCP instead, which
 never lets OBS build up a backlog (in testing; see [OBS-SETUP.md](OBS-SETUP.md)).
 
-The archived DirectShow and virtual-camera sources are disabled research code;
-they are not built, registered, or supported.
-
 ## Repo layout
 ```
 ios/        Swift app — capture + HEVC encode + TCP over USB network
