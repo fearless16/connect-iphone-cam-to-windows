@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | ACTIVE |
+| Status | DONE (merged into `main` 2026-12-06; `main` CI green, run 47560285099) |
 | Created | 2026-12-06 |
 | Baseline | `main` at the merge of `fix/usb-wifi-failover` (`b9d5a60`) |
 | Owner | repo owner (human). Approves merges and device checks |
@@ -89,7 +89,7 @@ Per-frame cost at 4K60 (about 83 KB per access unit at 40 Mbps, one IDR per seco
 
 | Step | Branch | Status |
 |---|---|---|
-| R1 | `refactor/remove-dead-code` | DONE locally: check.sh 33 pass / 0 fail / 10 skip; boundary contract fails on 5 seeded violations. CI pending |
-| R2 | `refactor/plain-comments` | DONE locally: 19 files, comment lines only; check.sh 33 pass / 0 fail / 10 skip. CI pending |
-| R3 | `refactor/split-modules` | DONE locally: enums in `ios/StreamPreset.swift`; OBS output in `windows/obs_output.h`, `log_line` in `windows/receiver_log.h`; contracts repointed and fail on 8 seeded violations; `receiver.exe` links locally and e2e passes 15/15 scenarios (incl. 45 s soak); check.sh 33 pass / 0 fail / 10 skip. CI pending (Swift, xcodebuild) |
-| R4 | `refactor/optimize` | DONE locally: one change (IDR parameter sets appended without temporary `Data`, buffer reserved once), output bytes unchanged; findings above; check.sh 33 pass / 0 fail / 10 skip. CI pending (Swift compile, xcodebuild) |
+| R1 | `refactor/remove-dead-code` | DONE locally: check.sh 33 pass / 0 fail / 10 skip; boundary contract fails on 5 seeded violations. CI green (run 47559443596). Merged `8250e6e` |
+| R2 | `refactor/plain-comments` | DONE locally: 19 files, comment lines only; check.sh 33 pass / 0 fail / 10 skip. CI green (run 47559446301). Merged `9abc6e6` |
+| R3 | `refactor/split-modules` | DONE locally: enums in `ios/StreamPreset.swift`; OBS output in `windows/obs_output.h`, `log_line` in `windows/receiver_log.h`; contracts repointed and fail on 8 seeded violations; `receiver.exe` links locally and e2e passes 15/15 scenarios (incl. 45 s soak); check.sh 33 pass / 0 fail / 10 skip. CI green incl. Swift and xcodebuild (run 47559449186). Merged `412c9b0` |
+| R4 | `refactor/optimize` | DONE locally: one change (IDR parameter sets appended without temporary `Data`, buffer reserved once), output bytes unchanged; findings above; check.sh 33 pass / 0 fail / 10 skip. CI green incl. Swift and xcodebuild (run 47559452295). Merged `41ae5a2`. Open: stream from a real iPhone to confirm OBS recovers after a reconnect |
