@@ -770,7 +770,9 @@ public:
     void RefreshNow() { refreshNow_.store(true); }
 
 private:
-    static constexpr int kRefreshMs = 30'000;
+    // One mDNS query, no connect (LS-11): a new DHCP address is known within
+    // 10 s, not 30 s, so a failover rarely starts with a dead address.
+    static constexpr int kRefreshMs = 10'000;
     static constexpr int kMissesBeforeWarning = 2;  // one lost mDNS reply is normal
 
     void SetHost(const std::string& host) {

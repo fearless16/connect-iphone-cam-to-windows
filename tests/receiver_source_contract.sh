@@ -160,3 +160,6 @@ grep -q 'HevcAccessUnitDimensions' "$obs_output"
 if grep -q 'codecpar->width = 3840' "$receiver" "$obs_output"; then echo "relay must use the SPS size" >&2; exit 1; fi
 # A dead Apple USB service must not hold the switch to Wi-Fi for about 5 s.
 grep -q 'usbmuxd_answers() ? usbmuxd_get_device_list' "$receiver"
+# L2.5 (LS-11): the Wi-Fi standby looks the phone up every 10 s (one mDNS
+# query, no connect), so a new DHCP address is known before a failover.
+grep -q 'static constexpr int kRefreshMs = 10'"'"'000;' "$receiver"
