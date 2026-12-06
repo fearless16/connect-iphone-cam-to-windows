@@ -30,6 +30,7 @@ OBS_PORT = 12346
 FRAME_NS = 1_000_000_000 // 60
 HERE = os.path.dirname(os.path.abspath(__file__))
 FIXTURE = os.path.join(HERE, "fixtures", "testsrc_360p60_k60.h265")
+FIXTURE_SMALL = os.path.join(HERE, "fixtures", "testsrc_180p60_k60.h265")
 
 
 class ScenarioFailure(Exception):
@@ -1152,6 +1153,28 @@ def soak_check(ctx, summary):
               "%d -> %d" % (early_handles, late_handles))
 
 
+# size_switch: the phone changes quality mid-session, like a preset change:
+# 360p, a pause while its encoder restarts, then 180p on the same socket.
+SIZE_SWITCH_GAP_S = 1.0
+
+
+def size_switch_session(ph, conn, k):
+    if k > 0:
+        ph.stream(conn, k, start=0)
+        return
+    ph.stream(conn, k, start=0, seconds=2.0)
+    ph.event("switch_start", k)
+    ph.idle(SIZE_SWITCH_GAP_S)
+    ph.units = ph.units_small
+    ph.event("switch_end", k)
+    ph.stream(conn, k, start=0, seconds=3.0)
+    ph.idle(60)  # keep the session open until the test stops the phone
+
+
+def size_switch_check(ctx, summary):
+    common_checks(ctx, summary)
+
+
 SCENARIOS = {  # name: (seconds or None for --duration, session factory, checks[, phone clock rate])
     "steady": (6.0, lambda a: steady_session, steady_check),
     "midgop": (4.0, lambda a: midgop_session, midgop_check),
@@ -1166,6 +1189,7 @@ SCENARIOS = {  # name: (seconds or None for --duration, session factory, checks[
     "tcp_paused": (11.0, lambda a: tcp_paused_session, tcp_paused_check),
     "tcp_reconnect": (10.0, lambda a: tcp_reconnect_session, tcp_reconnect_check),
     "crash_report": (7.0, lambda a: crash_report_session, crash_report_check),
+    "size_switch": (8.0, lambda a: size_switch_session, size_switch_check),
     "drift": (20.0, lambda a: drift_session, drift_check, DRIFT_CLOCK_RATE),
     "soak": (None, lambda a: soak_session_fn(a.session_seconds), soak_check),
 }
@@ -1185,6 +1209,8 @@ def run(args):
     analyzer = TsAnalyzer(os.path.join(workdir, "capture.ts"))
     phone = FakePhone(units, make_session(args), clock_rate)
     phone.sink = sink
+    if args.scenario == "size_switch":
+        phone.units_small = load_access_units(FIXTURE_SMALL)
     if args.scenario == "tcp_steady":
         # A 4K60 IDR is 1-2 MB, several times what Windows buffers on loopback.
         phone.join_pad = filler_nal(TCP_KEYFRAME_PAD_BYTES)
