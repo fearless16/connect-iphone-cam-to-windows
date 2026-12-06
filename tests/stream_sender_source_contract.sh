@@ -176,3 +176,9 @@ stop_body=$(tr -d '\r' < "$sender" | awk '
   in_f && /^    }$/ { exit }
 ')
 printf '%s\n' "$stop_body" | grep -q 'stopLinkTimer'
+# L2.2 (LS-8): a receive loop on the PC socket notices a PC close at once.
+grep -q 'self.watchForPeerClose(conn)' "$sender"
+grep -q 'conn.receive(minimumIncompleteLength: 1, maximumLength: 64)' "$sender"
+grep -q 'noteDisconnect("PC closed the connection")' "$sender"
+# Completions of a replaced connection are ignored (L2.2.c).
+awk '/private func receiveUntilClosed\(/ { f = 1 } f && /self\.connection === conn/ { ok = 1; exit } END { exit !ok }' "$sender"

@@ -23,6 +23,9 @@ final class StreamSender {
 
     private var listener: NWListener?
     private var connection: NWConnection?
+    /// The connection whose receive loop is armed; `.ready` can repeat after
+    /// `.waiting`, and one loop per connection is enough.
+    private weak var closeWatchedConnection: NWConnection?
     private let queue = DispatchQueue(label: "sender")
     var onStatus: ((String) -> Void)?
     var onClientConnected: (() -> Void)?
@@ -426,6 +429,7 @@ final class StreamSender {
                     self.windowMaxQueueLatencyMs = 0
                     self.resetLinkWindow()
                     self.publishConnectionState(.connected)
+                    self.watchForPeerClose(conn)
                     self.onClientTransport?(conn.currentPath?.usesInterfaceType(.wifi) ?? false)
                     self.onClientConnected?()
                     self.report("PC connected • starting video")
@@ -549,6 +553,32 @@ final class StreamSender {
     private func report(_ message: String) {
         DispatchQueue.main.async { [weak self] in
             self?.onStatus?(message)
+        }
+    }
+
+    /// LS-8: the PC never sends on this socket, so a receive that completes or
+    /// fails means the PC closed it. Notice that at once instead of at the next
+    /// send, so the encoder does not run for nobody. Bytes are ignored. Runs on
+    /// `queue`: the connection was started there.
+    private func watchForPeerClose(_ conn: NWConnection) {
+        dispatchPrecondition(condition: .onQueue(queue))
+        guard closeWatchedConnection !== conn else { return }
+        closeWatchedConnection = conn
+        receiveUntilClosed(conn)
+    }
+
+    private func receiveUntilClosed(_ conn: NWConnection) {
+        conn.receive(minimumIncompleteLength: 1, maximumLength: 64) { [weak self, weak conn] _, _, isComplete, error in
+            // A replaced or dropped connection is no longer ours to report.
+            guard let self, let conn, self.connection === conn else { return }
+            guard isComplete || error != nil else {
+                self.receiveUntilClosed(conn)
+                return
+            }
+            self.noteDisconnect("PC closed the connection")
+            self.dropConnection()
+            self.publishConnectionState(.disconnected)
+            self.report("PC closed the connection")
         }
     }
 
