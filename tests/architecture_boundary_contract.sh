@@ -71,7 +71,7 @@ if grep -Eq 'StreamPreset|CameraStreamer|bitRate|activeFormat' ios/BackgroundEff
 fi
 # T6.1: the crash-report service owns MetricKit and its own side-channel listener.
 only_imports R-ARCH-3 ios/CrashReportService.swift Foundation MetricKit Network
-for header in windows/relay_timestamp.h windows/relay_recovery.h windows/hevc_access_unit.h windows/hevc_sps.h windows/stream_timing.h windows/wifi_discovery.h windows/crash_report.h windows/obs_tcp_flow.h windows/obs_decoder_cap.h windows/gpu_ring_reader.h windows/gpu_ring_publish_gate.h windows/transport_failover.h; do
+for header in windows/relay_timestamp.h windows/relay_recovery.h windows/hevc_access_unit.h windows/hevc_sps.h windows/stream_timing.h windows/wifi_discovery.h windows/crash_report.h windows/obs_tcp_flow.h windows/obs_decoder_cap.h windows/gpu_ring_reader.h windows/gpu_ring_publish_gate.h windows/transport_failover.h windows/read_deadline.h; do
   for inc in $(includes "$header"); do
     case "$inc" in
       \<*.h\>|\"*) fail R-ARCH-4 "$header includes $inc; portable relay logic may include only C++ standard headers" ;;

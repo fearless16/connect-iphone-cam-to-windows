@@ -263,6 +263,11 @@ jobs:
           ./transport_failover_test.exe
           g++ -std=c++20 -O2 \
             -I"${{ github.workspace }}/windows" \
+            "${{ github.workspace }}/tests/read_deadline_test.cpp" \
+            -o read_deadline_test.exe
+          ./read_deadline_test.exe
+          g++ -std=c++20 -O2 \
+            -I"${{ github.workspace }}/windows" \
             "${{ github.workspace }}/tests/gpu_control_mapping_test.cpp" \
             -o gpu_control_mapping_test.exe
           ./gpu_control_mapping_test.exe
