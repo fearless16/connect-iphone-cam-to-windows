@@ -62,7 +62,8 @@ struct Packet {
     let payload: Data
 }
 
-func readPacket(_ fd: Int32, timeout: TimeInterval) -> Packet? {
+/// The next packet of any codec, keepalives included.
+func readAnyPacket(_ fd: Int32, timeout: TimeInterval) -> Packet? {
     guard let h = readExact(fd, StreamHeader.size, timeout: timeout) else { return nil }
     func u32(_ o: Int) -> UInt32 { (0..<4).reduce(UInt32(0)) { $0 | UInt32(h[h.startIndex + o + $1]) << UInt32(8 * $1) } }
     func u64(_ o: Int) -> UInt64 { (0..<8).reduce(UInt64(0)) { $0 | UInt64(h[h.startIndex + o + $1]) << UInt64(8 * $1) } }
@@ -70,6 +71,39 @@ func readPacket(_ fd: Int32, timeout: TimeInterval) -> Packet? {
     guard size <= 1_000_000, let payload = readExact(fd, size, timeout: timeout) else { return nil }
     return Packet(magic: u32(0), frameNumber: u32(4), timestampUs: u64(8),
                   codec: h[h.startIndex + 16], payload: payload)
+}
+
+let keepaliveCodec = StreamCodec.keepalive.rawValue
+var keepalivesSeen = 0
+
+/// The next video packet. An idle sender sends a keepalive every 250 ms, so
+/// keepalives are counted and skipped, and `timeout` bounds the whole wait.
+func readPacket(_ fd: Int32, timeout: TimeInterval) -> Packet? {
+    let deadline = Date().addingTimeInterval(timeout)
+    while true {
+        let left = deadline.timeIntervalSinceNow
+        guard left > 0, let p = readAnyPacket(fd, timeout: max(0.01, left)) else { return nil }
+        if p.codec != keepaliveCodec { return p }
+        keepalivesSeen += 1
+    }
+}
+
+/// True when the peer closes the socket within `timeout` after sending at most
+/// whole keepalive packets (an idle sender may send one before it closes).
+func closesAfterKeepalives(_ fd: Int32, timeout: TimeInterval) -> Bool {
+    var tv = timeval(tv_sec: Int(timeout), tv_usec: Int32((timeout - floor(timeout)) * 1_000_000))
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+    var bytes = [UInt8]()
+    var buf = [UInt8](repeating: 0, count: 4096)
+    while true {
+        let got = recv(fd, &buf, buf.count, 0)
+        if got < 0 { return false }  // timed out: still open
+        if got == 0 { break }
+        bytes.append(contentsOf: buf[0..<got])
+    }
+    let packetSize = StreamHeader.size + StreamHeader.keepaliveSize
+    guard bytes.count % packetSize == 0 else { return false }
+    return stride(from: 0, to: bytes.count, by: packetSize).allSatisfy { bytes[$0 + 16] == keepaliveCodec }
 }
 
 func payload(_ kind: Character, _ seq: UInt8) -> Data {
@@ -120,7 +154,7 @@ for round in 1...5 {
     sender.send(frameNumber: UInt32(100 + round), timestampUs: 1, codec: 0, isKeyframe: true, frame: payload("K", UInt8(round)))
     check(readPacket(fd, timeout: 3)?.payload == payload("K", UInt8(round)), "C6 round \(round) keyframe not delivered")
     sender.restartListening(reason: "test")
-    check(readExact(fd, 1, timeout: 3) == nil, "C6 round \(round) expected EOF")
+    check(closesAfterKeepalives(fd, timeout: 3), "C6 round \(round) expected EOF")
     close(fd)
 }
 
@@ -229,6 +263,34 @@ check(keyFrameRequests >= 1, "C11 no keyframe request on a stalled link")
 check(Double(keyFrameRequests) <= stallSeconds / 0.5 + 2,
       "C11 \(keyFrameRequests) keyframe requests in \(stallSeconds) s; expected at most one per 0.5 s")
 close(c11)
+
+// C12 (L1.1): a connected sender with nothing to send proves the link is alive
+// with a keepalive within 400 ms: "reconfiguring" while it waits for a key
+// frame, "idle" after one. A streaming sender sends none.
+guard let c12 = connectClient(deadline: 5) else { check(false, "C12 connect failed"); exit(1) }
+check(waitUntil(5) { connectedCount == expectedConnects + 6 }, "C12 onClientConnected")
+let firstKeepalive = Date()
+guard let ka1 = readAnyPacket(c12, timeout: 1) else { check(false, "C12 no keepalive while waiting for a key frame"); exit(1) }
+check(Date().timeIntervalSince(firstKeepalive) < 0.4, "C12 first keepalive took \(Date().timeIntervalSince(firstKeepalive)) s")
+check(ka1.codec == keepaliveCodec, "C12 first packet is codec \(ka1.codec), not a keepalive")
+check(ka1.payload == Data([StreamKeepaliveReason.reconfiguring.rawValue]), "C12 reason before a key frame: \(Array(ka1.payload))")
+sender.send(frameNumber: 12_000, timestampUs: 1, codec: 0, isKeyframe: true, frame: payload("K", 1))
+check(readPacket(c12, timeout: 3)?.payload == payload("K", 1), "C12 keyframe")
+let idleStart = Date()
+guard let ka2 = readAnyPacket(c12, timeout: 1) else { check(false, "C12 no keepalive on an idle link"); exit(1) }
+check(Date().timeIntervalSince(idleStart) < 0.4, "C12 idle keepalive took \(Date().timeIntervalSince(idleStart)) s")
+check(ka2.codec == keepaliveCodec && ka2.payload == Data([StreamKeepaliveReason.idle.rawValue]),
+      "C12 idle packet: codec \(ka2.codec) reason \(Array(ka2.payload))")
+// Streaming every 100 ms: only frames on the wire.
+var streamed: [Packet] = []
+for i in 0..<15 {
+    sender.send(frameNumber: UInt32(12_001 + i), timestampUs: UInt64(2 + i), codec: 0, isKeyframe: false, frame: payload("D", UInt8(i)))
+    guard let p = readAnyPacket(c12, timeout: 1) else { check(false, "C12 streamed frame \(i) not delivered"); exit(1) }
+    streamed.append(p)
+    RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+}
+check(streamed.allSatisfy { $0.codec == 0 }, "C12 a streaming sender sent a keepalive: \(streamed.map { $0.codec })")
+close(c12)
 
 // C5: stop() refuses new connections.
 sender.stop()

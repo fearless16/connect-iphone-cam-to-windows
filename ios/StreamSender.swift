@@ -84,6 +84,15 @@ final class StreamSender {
     // Adaptive bit rate: one repeating timer (never recreated while running) collects the
     // transport counters of the live connection every 2 s. Confined to `queue`.
     private static let linkStatsInterval: TimeInterval = 2
+    // L1.1: a connected sender with no frame to send (a preset or orientation
+    // switch, camera recovery) sends a keepalive once the link has been quiet
+    // this long, so the PC never mistakes a media gap for a dead link. Checked
+    // every keepaliveCheckInterval, so one goes out within 0.3 s of quiet.
+    private static let keepaliveIdleInterval: TimeInterval = 0.25
+    private static let keepaliveCheckInterval: TimeInterval = 0.05
+    private var keepaliveTimer: DispatchSourceTimer?
+    private var keepaliveInFlight = false
+    private var lastSendStartedAt: TimeInterval = 0
     private var linkTimer: DispatchSourceTimer?
     private var pendingTransferReport: NWConnection.PendingDataTransferReport?
     private var pendingTransferConnection: NWConnection?
@@ -118,6 +127,7 @@ final class StreamSender {
             self.desiredRunning = true
             self.publishConnectionState(.waiting)
             self.startLinkTimer()
+            self.startKeepaliveTimer()
             self.startOnQueue()
         }
     }
@@ -130,6 +140,53 @@ final class StreamSender {
         timer.setEventHandler { [weak self] in self?.collectLinkStats() }
         linkTimer = timer
         timer.resume()
+    }
+
+    private func startKeepaliveTimer() {
+        dispatchPrecondition(condition: .onQueue(queue))
+        guard keepaliveTimer == nil else { return }
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + Self.keepaliveCheckInterval,
+                       repeating: Self.keepaliveCheckInterval, leeway: .milliseconds(20))
+        timer.setEventHandler { [weak self] in self?.sendKeepaliveIfQuiet() }
+        keepaliveTimer = timer
+        timer.resume()
+    }
+
+    private func stopKeepaliveTimer() {
+        dispatchPrecondition(condition: .onQueue(queue))
+        keepaliveTimer?.cancel()
+        keepaliveTimer = nil
+    }
+
+    /// Sends one keepalive when the connection is ready and nothing has been
+    /// sent for keepaliveIdleInterval. Not a frame: it bypasses the key-frame
+    /// gate and the packet queue, and never counts as sent video.
+    private func sendKeepaliveIfQuiet() {
+        dispatchPrecondition(condition: .onQueue(queue))
+        guard let conn = connection, connectionReady, !sendInFlight, !keepaliveInFlight,
+              pendingPackets.isEmpty else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - lastSendStartedAt >= Self.keepaliveIdleInterval else { return }
+        lastSendStartedAt = now
+        let reason: StreamKeepaliveReason = waitingForKeyFrame ? .reconfiguring : .idle
+        var packet = StreamHeader(
+            magic: StreamHeader.magic,
+            frameNumber: 0,
+            timestampUs: UInt64(now * 1_000_000),
+            codec: StreamCodec.keepalive.rawValue,
+            frameSize: UInt32(StreamHeader.keepaliveSize)
+        ).encode()
+        packet.append(reason.rawValue)
+        keepaliveInFlight = true
+        conn.send(content: packet, completion: .contentProcessed { [weak self, weak conn] error in
+            guard let self else { return }
+            // Cleared even for a replaced connection, or no keepalive would
+            // ever go out on the next one.
+            self.keepaliveInFlight = false
+            guard let conn, self.connection === conn, let error else { return }
+            self.failSend(connection: conn, error: error)
+        })
     }
 
     private func stopLinkTimer() {
@@ -518,6 +575,7 @@ final class StreamSender {
         queue.async { [weak self] in
             self?.desiredRunning = false
             self?.stopLinkTimer()
+            self?.stopKeepaliveTimer()
             self?.listenerRetryAttempt = 0
             self?.connection?.cancel()
             self?.connection = nil
@@ -575,6 +633,18 @@ final class StreamSender {
         publishConnectionState(.waiting)
     }
 
+    /// A send on the live connection failed: the connection is gone.
+    private func failSend(connection: NWConnection, error: NWError) {
+        dispatchPrecondition(condition: .onQueue(queue))
+        report("Video send failed: \(Self.describe(error))")
+        noteDisconnect("send error: \(Self.describe(error))")
+        connectionReady = false
+        self.connection = nil
+        pendingPackets.removeAll(keepingCapacity: true)
+        publishConnectionState(.failed)
+        connection.cancel()
+    }
+
     private func pumpSend(connection: NWConnection) {
         guard connectionReady, !sendInFlight, !pendingPackets.isEmpty else { return }
         let next = pendingPackets.removeFirst()
@@ -582,6 +652,7 @@ final class StreamSender {
         let enqueuedAt = next.enqueuedAt
         sendInFlight = true
         inFlightEnqueuedAt = enqueuedAt
+        lastSendStartedAt = ProcessInfo.processInfo.systemUptime
         let generation = sendGeneration
         // The connection was started on `queue`, so its completions run there.
         connection.send(content: packet, completion: .contentProcessed { [weak self, weak connection] error in
@@ -596,13 +667,7 @@ final class StreamSender {
                 return
             }
             if let error {
-                self.report("Video send failed: \(Self.describe(error))")
-                self.noteDisconnect("send error: \(Self.describe(error))")
-                self.connectionReady = false
-                self.connection = nil
-                self.pendingPackets.removeAll(keepingCapacity: true)
-                self.publishConnectionState(.failed)
-                connection.cancel()
+                self.failSend(connection: connection, error: error)
                 return
             }
             self.sentFrameCount &+= 1
