@@ -147,6 +147,14 @@ forbid -q 'CreateFileMappingW' "$publisher"
 # The wire accepts H264 in the header, but this receiver only relays HEVC.
 grep -q 'h.codec != STREAM_CODEC_HEVC' "$receiver"
 grep -q 'unsupported stream codec' "$receiver"
+# A keepalive (L1.1) is not a frame: its one reason byte is read into a stack
+# byte before any packet is allocated, and it is counted, never relayed,
+# decoded, timed or offered to the join gate.
+grep -q 'if (stream_header_is_keepalive(&h)) {' "$receiver"
+grep -q 'read_exact(fd, &keepaliveReason, STREAM_KEEPALIVE_SIZE, "keepalive", payloadTimeoutMs,' "$receiver"
+grep -q 'keepalive=%llu' "$receiver"
+awk '/if \(stream_header_is_keepalive\(&h\)\) \{/ { seen = 1 } /av_new_packet\(packet,/ { exit !seen }' "$receiver"
+awk '/if \(stream_header_is_keepalive\(&h\)\) \{/ { seen = 1 } /h.codec != STREAM_CODEC_HEVC/ { exit !seen }' "$receiver"
 # Ctrl+C / console close request a clean stop so the relay writes its trailer
 # and closes before WSACleanup. Waits are sliced so a stop is noticed quickly.
 grep -q '#include <atomic>' "$receiver"

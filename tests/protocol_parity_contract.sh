@@ -38,6 +38,22 @@ same "H264 codec id (C vs Swift)" \
   "$(extract "$c_header" 's/.*STREAM_CODEC_H264 = \([0-9]*\).*/\1/p')" \
   "$(extract "$swift_header" 's/.*case h264 = \([0-9]*\).*/\1/p')"
 
+same "keepalive codec id (C vs Swift)" \
+  "$(extract "$c_header" 's/.*STREAM_CODEC_KEEPALIVE = 0x\([0-9A-Fa-f]*\).*/\1/p')" \
+  "$(extract "$swift_header" 's/.*case keepalive = 0x\([0-9A-Fa-f]*\).*/\1/p')"
+
+same "keepalive body size (C vs Swift)" \
+  "$(extract "$c_header" 's/^#define STREAM_KEEPALIVE_SIZE[[:space:]][[:space:]]*\([0-9]*\)U.*/\1/p')" \
+  "$(extract "$swift_header" 's/.*static let keepaliveSize = \([0-9]*\).*/\1/p')"
+
+same "keepalive reason idle (C vs Swift)" \
+  "$(extract "$c_header" 's/^#define STREAM_KEEPALIVE_IDLE[[:space:]][[:space:]]*\([0-9]*\).*/\1/p')" \
+  "$(extract "$swift_header" 's/.*case idle = \([0-9]*\).*/\1/p')"
+
+same "keepalive reason reconfiguring (C vs Swift)" \
+  "$(extract "$c_header" 's/^#define STREAM_KEEPALIVE_RECONFIGURING[[:space:]][[:space:]]*\([0-9]*\).*/\1/p')" \
+  "$(extract "$swift_header" 's/.*case reconfiguring = \([0-9]*\).*/\1/p')"
+
 same "max frame size (C vs Swift)" \
   "$(extract "$c_header" 's/^#define STREAM_MAX_FRAME_SIZE[[:space:]][[:space:]]*(\([0-9]*\)U \* 1024U \* 1024U).*/\1/p')" \
   "$(extract "$swift_header" 's/.*static let maxFrameSize = \([0-9]*\) \* 1024 \* 1024.*/\1/p')"

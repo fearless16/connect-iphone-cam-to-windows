@@ -9,6 +9,7 @@ timestamp comes from one clock (time.monotonic_ns). See tests/e2e/README.md.
 """
 import argparse
 import collections
+import re
 import json
 import os
 import shutil
@@ -24,6 +25,9 @@ import time
 MAGIC = 0x4950434D
 HEADER = struct.Struct("<IIQBI")  # protocol/stream_protocol.h: 21 bytes, little endian
 CODEC_HEVC = 0
+CODEC_KEEPALIVE = 0x7F       # stream_protocol.h STREAM_CODEC_KEEPALIVE: one reason byte
+KEEPALIVE_RECONFIGURING = 1  # STREAM_KEEPALIVE_RECONFIGURING
+KEEPALIVE_INTERVAL_S = 0.25  # the phone sends one after 250 ms of quiet
 MAX_FRAME_SIZE = 16 * 1024 * 1024
 PHONE_PORT = 12345
 OBS_PORT = 12346
@@ -189,6 +193,20 @@ class FakePhone:
         self.frame_number += 1
         return HEADER.pack(magic, self.frame_number & 0xFFFFFFFF, self.timestamp_us(capture_ns),
                            CODEC_HEVC, size)
+
+    def send_keepalive(self, conn, reason=KEEPALIVE_RECONFIGURING):
+        """A keepalive is not a frame: it takes no frame number."""
+        conn.sendall(HEADER.pack(MAGIC, 0, self.timestamp_us(), CODEC_KEEPALIVE, 1) + bytes([reason]))
+
+    def keepalives(self, conn, seconds):
+        """Only keepalives for `seconds`, one every 250 ms, like a phone whose
+        camera is being reconfigured. Counts them in `keepalive_count` as they
+        go, so a receiver that drops the link still leaves an accurate count."""
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline and not self.stop_event.is_set():
+            self.send_keepalive(conn)
+            self.keepalive_count = getattr(self, "keepalive_count", 0) + 1
+            self.stop_event.wait(KEEPALIVE_INTERVAL_S)
 
     def send_au(self, conn, index, session, capture_ns=None):
         unit = self.units[index % len(self.units)]
@@ -737,6 +755,44 @@ def stall_check(ctx, summary):
     check(ctx["ts"]["cc_errors"] == 0, "continuity-counter errors", str(ctx["ts"]["cc_errors"]))
 
 
+# keepalive_gap (L1.1): frames, 5 s of keepalives only, then frames again from
+# the next key frame, as after a preset or orientation switch.
+KEEPALIVE_GAP_S = 5.0
+
+
+def keepalive_gap_session(ph, conn, k):
+    index = ph.stream(conn, k, start=0, seconds=1.5)
+    ph.event("gap_start", k)
+    ph.keepalives(conn, KEEPALIVE_GAP_S)
+    ph.event("gap_end", k)
+    ph.stream(conn, k, start=ph.next_join(index))
+
+
+def keepalive_gap_check(ctx, summary):
+    common_checks(ctx, summary)
+    phone, log = ctx["phone"], ctx["log"]
+    sent = getattr(phone, "keepalive_count", 0)
+    summary["keepalives_sent"] = sent
+    check("invalid stream header" not in log and "unsupported stream codec" not in log,
+          "the receiver accepts keepalive packets")
+    check(sent >= 15, "the fake phone sent keepalives through the gap", str(sent))
+    # One "stream ended" is the test teardown closing the fake phone.
+    check(len(phone.events_named("accept")) == 1 and log.count("stream ended") <= 1,
+          "a 5 s keepalive gap keeps the session")
+    check(log.count("waiting for first HEVC frame") == 1, "the session never started again")
+    counted = [int(n) for n in re.findall(r"keepalive=(\d+)", log)]
+    summary["keepalives_counted"] = max(counted) if counted else None
+    check(counted and max(counted) >= sent - 1, "STAT counts the keepalives",
+          "STAT keepalive=%s, sent %d" % (counted[-1:] or None, sent))
+    end = phone.events_named("gap_end")
+    check(end, "gap happened")
+    resumed = first_pes_after(ctx["ts"]["pes"], end[0][1])
+    check(resumed is not None, "relaying resumed after the gap")
+    check(resumed is None or is_join(resumed.nal_types()), "the first frame after the gap is a join point")
+    # A relay that reopened for the gap would restart its continuity counters.
+    check(ctx["ts"]["cc_errors"] == 0, "the relay did not reopen for the gap", str(ctx["ts"]["cc_errors"]))
+
+
 # stall_timeout: the phone stops in the middle of a frame for 7 s.
 def stall_timeout_session(ph, conn, k):
     if k > 0:
@@ -1158,6 +1214,7 @@ SCENARIOS = {  # name: (seconds or None for --duration, session factory, checks[
     "disconnect": (6.0, lambda a: disconnect_session, disconnect_check),
     "stall": (7.0, lambda a: stall_session, stall_check),
     "stall_timeout": (14.0, lambda a: stall_timeout_session, stall_timeout_check),
+    "keepalive_gap": (11.0, lambda a: keepalive_gap_session, keepalive_gap_check),
     "garbage": (4.0, lambda a: invalid_header_session(False), invalid_header_check),
     "oversize": (4.0, lambda a: invalid_header_session(True), invalid_header_check),
     "burst": (4.0, lambda a: burst_session, burst_check),

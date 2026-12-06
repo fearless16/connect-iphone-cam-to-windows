@@ -474,6 +474,7 @@ static SessionResult receive_session(SOCKET fd, ObsUdpRelay* relay, bool failove
     std::vector<uint8_t> hdr(STREAM_HEADER_SIZE);
     uint64_t frames = 0, decoded = 0;
     uint64_t skippedUntilRandomAccess = 0, relayWriteFailures = 0, relayGateDrops = 0;
+    uint64_t keepalives = 0;  // the phone had no frame but the link was alive
     bool waitingForRandomAccess = true;
     uint64_t previousTimestampUs = 0;
     SourceGapCounter sourceGapFrames;
@@ -493,6 +494,16 @@ static SessionResult receive_session(SOCKET fd, ObsUdpRelay* relay, bool failove
             log_line(stderr, "ERROR: invalid stream header, stream desync\n");
             break;
         }
+        const long payloadTimeoutMs = failover ? kFailoverStallTimeoutMs : kPayloadTimeoutMs;
+        if (stream_header_is_keepalive(&h)) {
+            // Not a frame: no packet, no relay, decoder, join gate or timing.
+            // The reason byte is only for the phone's own logs today.
+            uint8_t keepaliveReason = 0;
+            if (!read_exact(fd, &keepaliveReason, STREAM_KEEPALIVE_SIZE, "keepalive", payloadTimeoutMs,
+                            &result.stalled)) break;
+            ++keepalives;
+            continue;
+        }
         if (h.codec != STREAM_CODEC_HEVC) {
             log_line(stderr, "ERROR: unsupported stream codec %u\n", static_cast<unsigned>(h.codec));
             break;
@@ -503,7 +514,6 @@ static SessionResult receive_session(SOCKET fd, ObsUdpRelay* relay, bool failove
             log_line(stderr, "ERROR: av_new_packet failed for %u bytes\n", h.frame_size);
             break;
         }
-        const long payloadTimeoutMs = failover ? kFailoverStallTimeoutMs : kPayloadTimeoutMs;
         if (!read_exact(fd, packet->data, h.frame_size, "video frame", payloadTimeoutMs, &result.stalled)) {
             av_packet_unref(packet);
             break;
@@ -583,7 +593,7 @@ static SessionResult receive_session(SOCKET fd, ObsUdpRelay* relay, bool failove
                 ? static_cast<double>(previousTimestampUs - windowStartSourceUs) / 1'000'000.0 : 0.0;
             const double sourceFps = sourceSeconds > 0 ? windowIntervals / sourceSeconds : 0.0;
             log_line(stdout, "STAT: recv=%.1f fps sourcePTS=%.1f gaps=%llu relayDrop=%llu relayGateDrop=%llu decode=%llu gpu=%llu cpu=%llu ringDrop=%llu "
-                   "extraDelayMs=%.1f maxExtraMs=%.1f maxGapMs=%.1f burst=%u skewMs=%.1f mode=%s frames\n",
+                   "extraDelayMs=%.1f maxExtraMs=%.1f maxGapMs=%.1f burst=%u skewMs=%.1f keepalive=%llu mode=%s frames\n",
                    recvFps, sourceFps,
                    static_cast<unsigned long long>(sourceGapFrames.GapFrames()),
                    static_cast<unsigned long long>(relayWriteFailures),
@@ -597,6 +607,7 @@ static SessionResult receive_session(SOCKET fd, ObsUdpRelay* relay, bool failove
                    timing.MaxArrivalGapUs() / 1000.0,
                    static_cast<unsigned>(timing.BurstFrames()),
                    timing.SkewUs() / 1000.0,
+                   static_cast<unsigned long long>(keepalives),
                    obsUdpRelay ? (relay->IsTcp() ? "OBS_TCP_HEVC" : "OBS_UDP_HEVC") : "GPU_RING");
             timing.ResetWindow();
             windowStart = now;

@@ -76,6 +76,25 @@ printf '%s\n' "$waiting_handler" | grep -q 'waitingForKeyFrame = true'
 printf '%s\n' "$waiting_handler" | grep -q 'sendGeneration &+= 1'
 printf '%s\n' "$waiting_handler" | grep -q 'publishConnectionState(.waiting)'
 grep -q 'case .waiting(let error):' "$sender"
+
+# L1.1: an idle connected sender sends a keepalive after 250 ms of quiet. It
+# is not a frame: it never enters the packet queue (so never counts against
+# maxQueuedPackets), never opens the key-frame gate, and never counts as sent.
+grep -q 'keepaliveIdleInterval: TimeInterval = 0.25' "$sender"
+grep -q 'codec: StreamCodec.keepalive.rawValue' "$sender"
+grep -q 'waitingForKeyFrame ? .reconfiguring : .idle' "$sender"
+keepalive_body=$(awk '
+  /private func sendKeepaliveIfQuiet\(\)/ { in_f = 1 }
+  in_f { print }
+  in_f && /^    }$/ { exit }
+' "$sender")
+printf '%s\n' "$keepalive_body" | grep -q 'guard let conn = connection, connectionReady, !sendInFlight, !keepaliveInFlight,'
+printf '%s\n' "$keepalive_body" | grep -q 'pendingPackets.isEmpty else { return }'
+if printf '%s\n' "$keepalive_body" | grep -qE 'pendingPackets.append|sentFrameCount|waitingForKeyFrame = '; then
+  echo "a keepalive must not be queued, counted as a frame, or touch the key-frame gate" >&2
+  exit 1
+fi
+grep -q 'self?.stopKeepaliveTimer()' "$sender"
 grep -q 'self.pauseForConnectionWaiting()' "$sender"
 
 # A completion submitted before the wait must not publish sending health or
