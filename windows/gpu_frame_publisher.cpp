@@ -67,8 +67,8 @@ HRESULT GpuFramePublisher::Initialize(const AVFrame* frame, uint64_t source_time
     decoder_texture->GetDesc(&source_desc);
     // HEVC decoder surfaces are coded-size aligned (for example 4096x2176
     // for a visible 3840x2160 frame). Advertise/copy the visible frame, not
-    // that padded allocation, otherwise the OBS GPU source rejects 4K input.
-    if (frame->width != 3840 || frame->height != 2160 || source_desc.Format != DXGI_FORMAT_NV12) {
+    // that padded allocation, otherwise the OBS GPU source rejects the ring.
+    if (!gpu_ring::IsRingSize(frame->width, frame->height) || source_desc.Format != DXGI_FORMAT_NV12) {
         fprintf(stderr, "ERROR: unsupported GPU frame: visible=%dx%d surface=%ux%u format=%u\n",
                 frame->width, frame->height, source_desc.Width, source_desc.Height,
                 static_cast<unsigned>(source_desc.Format));
@@ -93,6 +93,8 @@ HRESULT GpuFramePublisher::Initialize(const AVFrame* frame, uint64_t source_time
     next.size = sizeof(next);
     next.width = static_cast<uint32_t>(frame->width);
     next.height = static_cast<uint32_t>(frame->height);
+    // The decoder does not know the phone's frame rate; the OBS GPU source
+    // shows the newest frame whatever this says.
     next.frame_rate_numerator = 60;
     next.frame_rate_denominator = 1;
     next.producer_pid = GetCurrentProcessId();
@@ -177,11 +179,18 @@ GpuPublishResult GpuFramePublisher::Publish(const AVFrame* frame, uint64_t sourc
         [[fallthrough]];
     case gpu_ring::PublishGate::Step::Skip:
         if (gate_.ReportUnsupported()) {
-            fprintf(stderr, "WARN: --gpu-ring needs 3840x2160 (4K60, Landscape) but the phone sends %dx%d; "
-                            "the OBS GPU source shows nothing until the phone is back on 4K60 Landscape\n",
+            fprintf(stderr, "WARN: --gpu-ring takes 1280x720, 1920x1080 or 3840x2160 (either orientation) "
+                            "but the phone sends %dx%d; the OBS GPU source shows nothing until it sends one\n",
                     frame->width, frame->height);
         }
         return GpuPublishResult::Skipped;
+    case gpu_ring::PublishGate::Step::Recreate:
+        // The phone changed preset or orientation: set the ring up again at the
+        // new size. The OBS source keeps its last frame until the new ring is
+        // ready, then follows the new generation.
+        fprintf(stdout, "INFO: GPU ring follows the stream to %dx%d\n", frame->width, frame->height);
+        Invalidate();
+        break;
     case gpu_ring::PublishGate::Step::Publish:
         break;
     }
