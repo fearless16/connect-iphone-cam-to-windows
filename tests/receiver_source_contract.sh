@@ -163,3 +163,9 @@ grep -q 'usbmuxd_answers() ? usbmuxd_get_device_list' "$receiver"
 # L2.5 (LS-11): the Wi-Fi standby looks the phone up every 10 s (one mDNS
 # query, no connect), so a new DHCP address is known before a failover.
 grep -q 'static constexpr int kRefreshMs = 10'"'"'000;' "$receiver"
+# L2.5.b: when the standby address did not answer, the lookup runs again and,
+# as soon as it returns a different address, Wi-Fi gets one extra try (bounded:
+# the extra try never arms another).
+grep -q 'std::string staleStandbyHost;' "$receiver"
+grep -q 'const bool retryFreshStandby = !staleStandbyHost.empty() && !standbyHost.empty() && standbyHost != staleStandbyHost;' "$receiver"
+grep -q 'if (fd == INVALID_SOCKET && !retryFreshStandby && !target.empty()) staleStandbyHost = target;' "$receiver"
