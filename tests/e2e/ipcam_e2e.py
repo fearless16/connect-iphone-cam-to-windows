@@ -433,6 +433,7 @@ class TsAnalyzer:
         self.video_pid = None
         self.last_cc = {}
         self.cc_errors = 0
+        self.discontinuities = []  # arrival of each packet flagged discontinuous
         self.pes = []
         self.stray = 0
         self.current = None
@@ -471,6 +472,8 @@ class TsAnalyzer:
                 af_len = pkt[4]
                 discontinuity = af_len > 0 and bool(pkt[5] & 0x80)
                 start = 5 + af_len
+                if discontinuity:
+                    self.discontinuities.append(arrival)
             if afc & 0x1:
                 last = self.last_cc.get(pid)
                 if last is not None and not discontinuity and cc != (last + 1) & 0xF and cc != last:
@@ -504,6 +507,7 @@ class TsAnalyzer:
         self._finish_pes()
         self.capture.close()
         return {"video_pid": self.video_pid, "cc_errors": self.cc_errors, "pes": self.pes,
+                "discontinuities": self.discontinuities,
                 "stray": self.stray, "pids": len(self.last_cc)}
 
 
@@ -1171,8 +1175,40 @@ def size_switch_session(ph, conn, k):
     ph.idle(60)  # keep the session open until the test stops the phone
 
 
+def frame_sizes(workdir):
+    """The set of decoded frame sizes in capture.ts, or None without ffprobe."""
+    ffprobe = shutil.which("ffprobe")
+    if not ffprobe:
+        return None
+    result = subprocess.run([ffprobe, "-v", "error", "-show_entries", "frame=width,height",
+                             "-of", "csv=p=0", os.path.join(workdir, "capture.ts")],
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=300)
+    return {tuple(line.strip(",").split(",")[:2]) for line in
+            result.stdout.decode("ascii", "replace").split() if line.strip(",")}
+
+
 def size_switch_check(ctx, summary):
     common_checks(ctx, summary)
+    phone, ts = ctx["phone"], ctx["ts"]
+    check("INFO: stream size 320x180" in ctx["log"], "relay announced the new size")
+    # One "stream ended" is the test teardown closing the fake phone.
+    check(ctx["log"].count("stream ended") <= 1 and len(phone.events_named("accept")) == 1,
+          "a size change does not reconnect")
+    start, end = phone.events_named("switch_start"), phone.events_named("switch_end")
+    check(start and end, "size switch happened")
+    check(any(t > start[0][1] for t in ts["discontinuities"]),
+          "the reopened relay flags a discontinuity for OBS")
+    check(ts["cc_errors"] == 0, "continuity-counter errors", str(ts["cc_errors"]))
+    resumed = first_pes_after(ts["pes"], end[0][1])
+    check(resumed is not None, "relaying resumed at the new size")
+    check(is_join(resumed.nal_types()), "the first PES after the switch is a join point",
+          "NAL types %s" % sorted(resumed.nal_types()))
+    sizes = frame_sizes(ctx["workdir"])
+    summary["frame_sizes"] = "skipped (no ffprobe on PATH)" if sizes is None else sorted(
+        "x".join(s) for s in sizes)
+    if sizes is not None:
+        check({("640", "360"), ("320", "180")} <= sizes, "capture.ts decodes at both sizes",
+              str(sorted(sizes)))
 
 
 SCENARIOS = {  # name: (seconds or None for --duration, session factory, checks[, phone clock rate])
