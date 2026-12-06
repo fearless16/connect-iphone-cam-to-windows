@@ -78,6 +78,10 @@ final class StreamSender {
     // Cleared when its first keyframe is sent or the connection changes, so a
     // reconnect is never measured as a switch. Confined to `queue`.
     private var discontinuityStart: (uptime: TimeInterval, reason: String)?
+    // When the last frame on the live connection finished sending: the PC's
+    // silence in a switch starts here, before the camera is reconfigured and
+    // long before resetForDiscontinuity runs. Confined to `queue`.
+    private var lastSendCompletedAt: TimeInterval?
     private var desiredRunning = false
     private var listenerRetryAttempt = 0
     // USB tethering can disappear and come back without changing the app
@@ -286,7 +290,8 @@ final class StreamSender {
             // Keep the earliest start when switches overlap: the PC has had no
             // video since then. Without a live connection there is nothing to time.
             if self.connectionReady, self.discontinuityStart == nil {
-                self.discontinuityStart = (ProcessInfo.processInfo.systemUptime, reason)
+                let start = self.lastSendCompletedAt ?? ProcessInfo.processInfo.systemUptime
+                self.discontinuityStart = (start, reason)
             }
             self.report(reason)
         }
@@ -417,6 +422,7 @@ final class StreamSender {
             self.connection = conn
             self.connectionReady = false
             self.discontinuityStart = nil
+            self.lastSendCompletedAt = nil
             self.sendInFlight = false
             self.inFlightEnqueuedAt = nil
             self.pendingPackets.removeAll(keepingCapacity: true)
@@ -587,6 +593,7 @@ final class StreamSender {
         waitingForKeyFrame = true
         sendGeneration &+= 1
         discontinuityStart = nil
+        lastSendCompletedAt = nil
         publishConnectionState(.waiting)
     }
 
@@ -631,6 +638,7 @@ final class StreamSender {
                 self.discontinuityStart = nil
                 self.onDiscontinuityEnded?(sentAt - start.uptime, start.reason)
             }
+            self.lastSendCompletedAt = sentAt
             if self.sentFrameCount == 1 {
                 self.publishConnectionState(.sending)
                 self.onFrameSent?(sentAt)
