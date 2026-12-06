@@ -670,6 +670,12 @@ final class CameraStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
             }
             self.session.beginConfiguration()
             let applied = self.applyOutputOrientation(orientation, to: output)
+            if applied {
+                // Before the commit, like setPreset (LS-10). invalidateEncoder
+                // forces the next frame to be an IDR.
+                self.invalidateEncoder(reason: nil)
+                self.sender.resetForDiscontinuity(reason: "Output changed to \(orientation.title)")
+            }
             self.session.commitConfiguration()
             guard applied else {
                 self.publishOutputOrientation(self.activeOutputOrientation)
@@ -677,9 +683,6 @@ final class CameraStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
             }
             self.activeOutputOrientation = orientation
             UserDefaults.standard.set(orientation.rawValue, forKey: OutputOrientation.preferenceKey)
-            // invalidateEncoder forces the next frame to be an IDR.
-            self.invalidateEncoder(reason: nil)
-            self.sender.resetForDiscontinuity(reason: "Output changed to \(orientation.title)")
             self.publishOutputOrientation(orientation)
             self.report("Output \(orientation.title) selected • waiting for keyframe")
         }
