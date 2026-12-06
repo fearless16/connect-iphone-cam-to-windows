@@ -43,6 +43,19 @@ optional OBS GPU source.
 | codec         | uint8    | 1    |
 | frame_size    | uint32   | 4    |
 
+Codecs: `0` HEVC (the only one the receiver relays), `1` H.264, and `0x7F`
+keepalive.
+
+A keepalive (codec `0x7F`, `frame_size` exactly 1) has a one-byte body, the
+reason: `0` idle, `1` reconfiguring (waiting for the next key frame). The phone
+sends one after 250 ms with nothing sent on a ready connection, such as during
+a preset or orientation switch or camera recovery, so the PC can tell a media
+gap from a dead link. It is not a frame: it never enters the phone's send
+queue or opens its key-frame gate, and the receiver reads it into one stack
+byte before any packet is allocated, counts it (`STAT ... keepalive=`), and
+never relays, decodes, times or offers it to the join gate. A keepalive with
+any other `frame_size` is an invalid header.
+
 No JSON, no protobuf.
 
 ## Requirements

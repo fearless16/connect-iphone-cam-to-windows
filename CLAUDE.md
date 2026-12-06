@@ -17,8 +17,8 @@ AVCaptureSession ─► VideoToolbox HEVC ─► StreamSender ══TCP :12345 o
                                                                                ─► udp://127.0.0.1:12346 ─► OBS
 ```
 
-Wire format is a 21-byte little-endian header plus one Annex-B access unit
-(`protocol/stream_protocol.h`).
+Wire format is a 21-byte little-endian header plus one Annex-B access unit, or
+a 1-byte keepalive when the phone has no frame to send (`protocol/stream_protocol.h`).
 
 ## Active work plan
 
