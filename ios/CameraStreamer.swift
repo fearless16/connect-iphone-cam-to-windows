@@ -555,6 +555,10 @@ final class CameraStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
                 // Set before the commit so the first frames of the new size are
                 // not mistaken for a wrong-size camera.
                 self.setActivePreset(preset)
+                // Before the commit: old-size frames are dropped from here on,
+                // so the first new-size frame builds the only new encoder (LS-10).
+                self.invalidateEncoder(reason: nil)
+                self.sender.resetForDiscontinuity(reason: "Preset \(preset.rawValue)")
             } else if switched || preset.isCinematic {
                 // The camera or the format may have changed half way: put the
                 // previous camera and format back; the stream keeps going.
@@ -578,8 +582,6 @@ final class CameraStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
             UserDefaults.standard.set(preset.rawValue, forKey: StreamPreset.preferenceKey)
             // A new input has a new preview connection: re-apply its rotation.
             if switched { self.publishOutputOrientation(self.activeOutputOrientation) }
-            self.invalidateEncoder(reason: nil)
-            self.sender.resetForDiscontinuity(reason: "Preset \(preset.rawValue)")
             self.refreshActiveFormatTelemetry(device)
             self.resetAdaptiveBitRate()
             self.publishPreset(preset)
