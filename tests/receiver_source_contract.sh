@@ -164,7 +164,8 @@ grep -q 'unsupported stream codec' "$receiver"
 # byte before any packet is allocated, and it is counted, never relayed,
 # decoded, timed or offered to the join gate.
 grep -q 'if (stream_header_is_keepalive(&h)) {' "$receiver"
-grep -q 'read_exact(fd, &keepaliveReason, STREAM_KEEPALIVE_SIZE, "keepalive", payloadTimeoutMs,' "$receiver"
+grep -q 'read_exact(fd, &keepaliveReason, STREAM_KEEPALIVE_SIZE, "keepalive",' "$receiver"
+grep -q 'read_deadline_ms(payloadTimeoutMs, payloadTimeoutMs), &result.stalled)) break;' "$receiver"
 grep -q 'keepalive=%llu' "$receiver"
 awk '/if \(stream_header_is_keepalive\(&h\)\) \{/ { seen = 1 } /av_new_packet\(packet,/ { exit !seen }' "$receiver"
 awk '/if \(stream_header_is_keepalive\(&h\)\) \{/ { seen = 1 } /h.codec != STREAM_CODEC_HEVC/ { exit !seen }' "$receiver"
