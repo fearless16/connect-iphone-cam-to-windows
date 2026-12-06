@@ -1059,12 +1059,20 @@ int main(int argc, char** argv) {
     // port and the OBS relay port, and each would keep dropping the other's
     // session. The handle stays open for the process lifetime; Windows releases
     // the mutex when the process exits, however it exits.
+    // A receiver started as administrator owns a mutex this process may not
+    // open: that is NULL with ERROR_ACCESS_DENIED, and also means "running".
     HANDLE singleInstance =
         CreateMutexW(nullptr, FALSE, L"Local\\IPhoneCameraStream.Receiver");
-    if (singleInstance != nullptr && GetLastError() == ERROR_ALREADY_EXISTS) {
+    const DWORD mutexError = GetLastError();
+    if ((singleInstance != nullptr && mutexError == ERROR_ALREADY_EXISTS) ||
+        (singleInstance == nullptr && mutexError == ERROR_ACCESS_DENIED)) {
         log_line(stderr, "ERROR: another receiver.exe is already running; close it first\n");
-        CloseHandle(singleInstance);
+        if (singleInstance != nullptr) CloseHandle(singleInstance);
         return 2;
+    }
+    if (singleInstance == nullptr) {
+        log_line(stderr, "WARN: cannot check for another receiver.exe (error %lu)\n",
+                 static_cast<unsigned long>(mutexError));
     }
     WSADATA winsock{};
     if (WSAStartup(MAKEWORD(2, 2), &winsock) != 0) {
