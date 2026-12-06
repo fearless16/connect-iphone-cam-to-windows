@@ -798,7 +798,9 @@ public:
     void RefreshNow() { refreshNow_.store(true); }
 
 private:
-    static constexpr int kRefreshMs = 30'000;
+    // One mDNS query, no connect (LS-11): a new DHCP address is known within
+    // 10 s, not 30 s, so a failover rarely starts with a dead address.
+    static constexpr int kRefreshMs = 10'000;
     static constexpr int kMissesBeforeWarning = 2;  // one lost mDNS reply is normal
 
     void SetHost(const std::string& host) {
@@ -987,12 +989,20 @@ static int run_receiver(bool obsUdpRelay, bool obsTcp, const std::string& usbNet
     transport_failover::Policy failover;
     std::optional<WifiStandby> standby;
     if (autoWifiFallback) standby.emplace();
+    // LS-11: a standby address that did not answer. When the lookup it triggers
+    // returns a different address, Wi-Fi gets one extra try at once.
+    std::string staleStandbyHost;
     while (!g_stopRequested.load()) {
         // Wi-Fi mode looks the phone up on every attempt: a DHCP lease may have
         // moved it. No result is a normal retry, never an exit.
         // Default mode: transport_failover.h decides, USB first. The phone
         // announces itself on Wi-Fi only while its Wi-Fi switch is on.
-        const transport_failover::Transport transport = failover.Next(nowMs(), standby && !standby->Host().empty());
+        const std::string standbyHost = standby ? standby->Host() : std::string();
+        const bool retryFreshStandby = !staleStandbyHost.empty() && !standbyHost.empty() && standbyHost != staleStandbyHost;
+        if (retryFreshStandby) staleStandbyHost.clear();  // one extra try, never more
+        const transport_failover::Transport transport = retryFreshStandby
+            ? transport_failover::Transport::WiFi
+            : failover.Next(nowMs(), standby && !standby->Host().empty());
         const bool wifiAttempt = wifiDiscover ||
             (autoWifiFallback && transport == transport_failover::Transport::WiFi);
         std::string target = usbNetworkHost;
@@ -1001,12 +1011,13 @@ static int run_receiver(bool obsUdpRelay, bool obsTcp, const std::string& usbNet
         if (wifiAttempt && standby) {
             // Only the known address: a search takes seconds in which USB could
             // be back, so it runs on the standby thread while this loop goes on.
-            target = standby->Host();
+            target = standbyHost;
             if (!target.empty()) {
                 log_line(stdout, "INFO: auto-switching to Wi-Fi %s\n", target.c_str());
                 fd = connect_to_device(target.c_str(), true);
             }
             if (fd == INVALID_SOCKET) standby->RefreshNow();
+            if (fd == INVALID_SOCKET && !retryFreshStandby && !target.empty()) staleStandbyHost = target;
         } else {
             if (wifiAttempt) {
                 target = discover_iphone_wifi_host();
@@ -1019,6 +1030,7 @@ static int run_receiver(bool obsUdpRelay, bool obsTcp, const std::string& usbNet
             fd = connect_to_device(target.c_str(), overNetwork);
         }
         if (fd != INVALID_SOCKET) {
+            staleStandbyHost.clear();
             // Keep Windows from sleeping while a phone streams: OBS blocks
             // sleep only while it records or streams, not while it previews.
             // The display may still turn off.

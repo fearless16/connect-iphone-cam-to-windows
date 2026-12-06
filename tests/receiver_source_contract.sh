@@ -186,3 +186,12 @@ awk '/ERROR_ALREADY_EXISTS/ { seen = 1 } /WSAStartup\(MAKEWORD/ { exit !seen }' 
 # not open: CreateMutexW then returns NULL with ERROR_ACCESS_DENIED, which also
 # means another receiver is running.
 grep -q 'singleInstance == nullptr && mutexError == ERROR_ACCESS_DENIED' "$receiver"
+# L2.5 (LS-11): the Wi-Fi standby looks the phone up every 10 s (one mDNS
+# query, no connect), so a new DHCP address is known before a failover.
+grep -q 'static constexpr int kRefreshMs = 10'"'"'000;' "$receiver"
+# L2.5.b: when the standby address did not answer, the lookup runs again and,
+# as soon as it returns a different address, Wi-Fi gets one extra try (bounded:
+# the extra try never arms another).
+grep -q 'std::string staleStandbyHost;' "$receiver"
+grep -q 'const bool retryFreshStandby = !staleStandbyHost.empty() && !standbyHost.empty() && standbyHost != staleStandbyHost;' "$receiver"
+grep -q 'if (fd == INVALID_SOCKET && !retryFreshStandby && !target.empty()) staleStandbyHost = target;' "$receiver"
