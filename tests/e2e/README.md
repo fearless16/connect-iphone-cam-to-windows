@@ -34,6 +34,7 @@ Each run prints `E2E_SUMMARY {json}` and `E2E PASS|FAIL <scenario>`, and keeps
 | `disconnect` | closes after 2 s, then a new session from an IDR | reconnect gap below the limit; session 2 starts at a join point; CC continuous |
 | `stall` | 3 s silence between frames | no reconnect; relaying resumes |
 | `stall_timeout` | stops in the middle of a frame | payload timeout logged; reconnect; relaying resumes within 10 s |
+| `keepalive_gap` | 1.5 s of frames, 5 s of keepalives only (one every 250 ms), then frames from the next IDR | keepalives accepted and counted in `STAT keepalive=`; one session throughout; relaying resumes on a join point; 0 CC errors (the relay never reopened) |
 | `garbage` | a header with a bad magic | `invalid stream header`; session dropped; next session relays |
 | `oversize` | a header with `frame_size` = 16 MiB + 1 | session dropped without reading a payload; next session relays |
 | `burst` | 300 ms pause, then 18 queued frames at once | every frame relayed; PTS never behind arrival, and back within 5 ms of its pre-pause offset (G5) |
