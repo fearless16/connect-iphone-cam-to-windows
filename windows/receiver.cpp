@@ -1055,6 +1055,17 @@ int main(int argc, char** argv) {
     // would otherwise be fully buffered, so keep any library output on it
     // unbuffered too: in order with stderr, and not lost if the process dies.
     setvbuf(stdout, nullptr, _IONBF, 0);
+    // One receiver per PC. A second one would fight the first for the phone's
+    // port and the OBS relay port, and each would keep dropping the other's
+    // session. The handle stays open for the process lifetime; Windows releases
+    // the mutex when the process exits, however it exits.
+    HANDLE singleInstance =
+        CreateMutexW(nullptr, FALSE, L"Local\\IPhoneCameraStream.Receiver");
+    if (singleInstance != nullptr && GetLastError() == ERROR_ALREADY_EXISTS) {
+        log_line(stderr, "ERROR: another receiver.exe is already running; close it first\n");
+        CloseHandle(singleInstance);
+        return 2;
+    }
     WSADATA winsock{};
     if (WSAStartup(MAKEWORD(2, 2), &winsock) != 0) {
         log_line(stderr, "ERROR: WSAStartup failed\n");
