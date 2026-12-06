@@ -34,6 +34,7 @@ OBS_PORT = 12346
 FRAME_NS = 1_000_000_000 // 60
 HERE = os.path.dirname(os.path.abspath(__file__))
 FIXTURE = os.path.join(HERE, "fixtures", "testsrc_360p60_k60.h265")
+FIXTURE_SMALL = os.path.join(HERE, "fixtures", "testsrc_180p60_k60.h265")
 
 
 class ScenarioFailure(Exception):
@@ -450,6 +451,7 @@ class TsAnalyzer:
         self.video_pid = None
         self.last_cc = {}
         self.cc_errors = 0
+        self.discontinuities = []  # arrival of each packet flagged discontinuous
         self.pes = []
         self.stray = 0
         self.current = None
@@ -488,6 +490,8 @@ class TsAnalyzer:
                 af_len = pkt[4]
                 discontinuity = af_len > 0 and bool(pkt[5] & 0x80)
                 start = 5 + af_len
+                if discontinuity:
+                    self.discontinuities.append(arrival)
             if afc & 0x1:
                 last = self.last_cc.get(pid)
                 if last is not None and not discontinuity and cc != (last + 1) & 0xF and cc != last:
@@ -521,6 +525,7 @@ class TsAnalyzer:
         self._finish_pes()
         self.capture.close()
         return {"video_pid": self.video_pid, "cc_errors": self.cc_errors, "pes": self.pes,
+                "discontinuities": self.discontinuities,
                 "stray": self.stray, "pids": len(self.last_cc)}
 
 
@@ -1245,6 +1250,60 @@ def soak_check(ctx, summary):
               "%d -> %d" % (early_handles, late_handles))
 
 
+# size_switch: the phone changes quality mid-session, like a preset change:
+# 360p, a pause while its encoder restarts, then 180p on the same socket.
+SIZE_SWITCH_GAP_S = 1.0
+
+
+def size_switch_session(ph, conn, k):
+    if k > 0:
+        ph.stream(conn, k, start=0)
+        return
+    ph.stream(conn, k, start=0, seconds=2.0)
+    ph.event("switch_start", k)
+    ph.idle(SIZE_SWITCH_GAP_S)
+    ph.units = ph.units_small
+    ph.event("switch_end", k)
+    ph.stream(conn, k, start=0, seconds=3.0)
+    ph.idle(60)  # keep the session open until the test stops the phone
+
+
+def frame_sizes(workdir):
+    """The set of decoded frame sizes in capture.ts, or None without ffprobe."""
+    ffprobe = shutil.which("ffprobe")
+    if not ffprobe:
+        return None
+    result = subprocess.run([ffprobe, "-v", "error", "-show_entries", "frame=width,height",
+                             "-of", "csv=p=0", os.path.join(workdir, "capture.ts")],
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=300)
+    return {tuple(line.strip(",").split(",")[:2]) for line in
+            result.stdout.decode("ascii", "replace").split() if line.strip(",")}
+
+
+def size_switch_check(ctx, summary):
+    common_checks(ctx, summary)
+    phone, ts = ctx["phone"], ctx["ts"]
+    check("INFO: stream size 320x180" in ctx["log"], "relay announced the new size")
+    # One "stream ended" is the test teardown closing the fake phone.
+    check(ctx["log"].count("stream ended") <= 1 and len(phone.events_named("accept")) == 1,
+          "a size change does not reconnect")
+    start, end = phone.events_named("switch_start"), phone.events_named("switch_end")
+    check(start and end, "size switch happened")
+    check(any(t > start[0][1] for t in ts["discontinuities"]),
+          "the reopened relay flags a discontinuity for OBS")
+    check(ts["cc_errors"] == 0, "continuity-counter errors", str(ts["cc_errors"]))
+    resumed = first_pes_after(ts["pes"], end[0][1])
+    check(resumed is not None, "relaying resumed at the new size")
+    check(is_join(resumed.nal_types()), "the first PES after the switch is a join point",
+          "NAL types %s" % sorted(resumed.nal_types()))
+    sizes = frame_sizes(ctx["workdir"])
+    summary["frame_sizes"] = "skipped (no ffprobe on PATH)" if sizes is None else sorted(
+        "x".join(s) for s in sizes)
+    if sizes is not None:
+        check({("640", "360"), ("320", "180")} <= sizes, "capture.ts decodes at both sizes",
+              str(sorted(sizes)))
+
+
 SCENARIOS = {  # name: (seconds or None for --duration, session factory, checks[, phone clock rate])
     "steady": (6.0, lambda a: steady_session, steady_check),
     "midgop": (4.0, lambda a: midgop_session, midgop_check),
@@ -1261,6 +1320,7 @@ SCENARIOS = {  # name: (seconds or None for --duration, session factory, checks[
     "tcp_paused": (11.0, lambda a: tcp_paused_session, tcp_paused_check),
     "tcp_reconnect": (10.0, lambda a: tcp_reconnect_session, tcp_reconnect_check),
     "crash_report": (7.0, lambda a: crash_report_session, crash_report_check),
+    "size_switch": (8.0, lambda a: size_switch_session, size_switch_check),
     "drift": (20.0, lambda a: drift_session, drift_check, DRIFT_CLOCK_RATE),
     "soak": (None, lambda a: soak_session_fn(a.session_seconds), soak_check),
 }
@@ -1280,6 +1340,8 @@ def run(args):
     analyzer = TsAnalyzer(os.path.join(workdir, "capture.ts"))
     phone = FakePhone(units, make_session(args), clock_rate)
     phone.sink = sink
+    if args.scenario == "size_switch":
+        phone.units_small = load_access_units(FIXTURE_SMALL)
     if args.scenario == "tcp_steady":
         # A 4K60 IDR is 1-2 MB, several times what Windows buffers on loopback.
         phone.join_pad = filler_nal(TCP_KEYFRAME_PAD_BYTES)
