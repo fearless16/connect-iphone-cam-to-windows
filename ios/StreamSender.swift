@@ -54,6 +54,10 @@ final class StreamSender {
     /// IPv4 address of the Wi-Fi interface while Wi-Fi mode is on, else nil.
     /// Published when the listener becomes ready and on every path update.
     var onWiFiAddress: ((String?) -> Void)?
+    /// Called on the sender queue once per media discontinuity on a live
+    /// connection, when the first keyframe after it has been sent: the seconds
+    /// the PC got no video, and the reason given to resetForDiscontinuity.
+    var onDiscontinuityEnded: ((TimeInterval, String) -> Void)?
     // Keep the queue short to bound latency, but allow enough packets to absorb
     // Network.framework completion jitter. A one-packet gate measured ~30 fps
     // even when the camera was producing native 4K60.
@@ -70,6 +74,10 @@ final class StreamSender {
     private var sentFrameCount: UInt64 = 0
     private var droppedFrameCount: UInt64 = 0
     private var sentFrameStart = ProcessInfo.processInfo.systemUptime
+    // Start of the open media discontinuity on the live connection, if any.
+    // Cleared when its first keyframe is sent or the connection changes, so a
+    // reconnect is never measured as a switch. Confined to `queue`.
+    private var discontinuityStart: (uptime: TimeInterval, reason: String)?
     private var desiredRunning = false
     private var listenerRetryAttempt = 0
     // USB tethering can disappear and come back without changing the app
@@ -275,6 +283,11 @@ final class StreamSender {
             self.pendingPackets.removeAll(keepingCapacity: true)
             self.waitingForKeyFrame = true
             self.sendGeneration &+= 1
+            // Keep the earliest start when switches overlap: the PC has had no
+            // video since then. Without a live connection there is nothing to time.
+            if self.connectionReady, self.discontinuityStart == nil {
+                self.discontinuityStart = (ProcessInfo.processInfo.systemUptime, reason)
+            }
             self.report(reason)
         }
     }
@@ -403,6 +416,7 @@ final class StreamSender {
             self.connection?.cancel()
             self.connection = conn
             self.connectionReady = false
+            self.discontinuityStart = nil
             self.sendInFlight = false
             self.inFlightEnqueuedAt = nil
             self.pendingPackets.removeAll(keepingCapacity: true)
@@ -572,6 +586,7 @@ final class StreamSender {
         pendingPackets.removeAll(keepingCapacity: true)
         waitingForKeyFrame = true
         sendGeneration &+= 1
+        discontinuityStart = nil
         publishConnectionState(.waiting)
     }
 
@@ -610,6 +625,12 @@ final class StreamSender {
             let waitedMs = (sentAt - enqueuedAt) * 1000.0
             self.windowMaxQueueLatencyMs = max(self.windowMaxQueueLatencyMs, waitedMs)
             self.linkWindowMaxQueueMs = max(self.linkWindowMaxQueueMs, waitedMs)
+            // The keyframe gate makes this the first keyframe after the
+            // discontinuity: completions of older generations returned above.
+            if let start = self.discontinuityStart {
+                self.discontinuityStart = nil
+                self.onDiscontinuityEnded?(sentAt - start.uptime, start.reason)
+            }
             if self.sentFrameCount == 1 {
                 self.publishConnectionState(.sending)
                 self.onFrameSent?(sentAt)
