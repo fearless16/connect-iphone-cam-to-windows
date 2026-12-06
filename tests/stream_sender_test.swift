@@ -230,6 +230,17 @@ check(Double(keyFrameRequests) <= stallSeconds / 0.5 + 2,
       "C11 \(keyFrameRequests) keyframe requests in \(stallSeconds) s; expected at most one per 0.5 s")
 close(c11)
 
+// C12 (L2.2, LS-8): the PC closes its socket while the sender is idle. The
+// sender notices within 500 ms from its receive loop, without sending a frame.
+guard let c12 = connectClient(deadline: 5) else { check(false, "C12 connect failed"); exit(1) }
+check(waitUntil(5) { connectedCount == expectedConnects + 6 }, "C12 onClientConnected")
+sender.send(frameNumber: 30_000, timestampUs: 1, codec: 0, isKeyframe: true, frame: payload("K", 1))
+check(readPacket(c12, timeout: 3)?.payload == payload("K", 1), "C12 initial keyframe")
+disconnects.removeAll()
+close(c12)
+check(waitUntil(0.5) { disconnects.contains("PC closed the connection") },
+      "C12 an idle sender did not notice the PC close within 500 ms: \(disconnects)")
+
 // C5: stop() refuses new connections.
 sender.stop()
 close(c2)
