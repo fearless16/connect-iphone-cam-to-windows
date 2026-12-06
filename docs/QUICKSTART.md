@@ -216,6 +216,7 @@ may not deliver one at all if analytics sharing is off in iPhone Settings.
 | iOS asks "Allow accessory to connect?" | Allow it. |
 | Find the phone on Wi-Fi without typing its address | Plain `receiver.exe` falls back to Wi-Fi when no USB iPhone answers; `receiver.exe --wifi` uses Wi-Fi only. Wi-Fi mode must be on in the app. `--host` wins if both are given. |
 | Never try Wi-Fi | Run `receiver.exe --usb-only`. |
+| Receiver says `another receiver.exe is already running; close it first` | Only one receiver runs per PC; two would keep taking the phone and the OBS port from each other. Close the other receiver window (or end `receiver.exe` in Task Manager), then start it again. |
 | iPhone 4K60 (GPU) source stays black | Run `receiver.exe --gpu-ring` (not plain `receiver.exe`) and set the phone to 4K60 Landscape (any other size or Portrait leaves it black; the receiver prints one `WARN: --gpu-ring needs 3840x2160` line). The OBS log line starting `[iphone-gpu-source]` says why it cannot attach. |
 | Stop the receiver from limiting OBS's CPUs while OBS opens its decoder (TCP only, see OBS-SETUP.md) | Run `receiver.exe --obs-tcp --no-obs-thread-cap`. |
 | Connect to a specific phone address (Wi-Fi or tests) | Run `receiver.exe --host <ip>`. It connects straight to `<ip>:12345` and skips usbmux. |
