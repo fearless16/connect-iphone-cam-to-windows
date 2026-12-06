@@ -165,3 +165,7 @@ grep -q 'usbmuxd_answers() ? usbmuxd_get_device_list' "$receiver"
 grep -q 'CreateMutexW(nullptr, FALSE, L"Local\\\\IPhoneCameraStream\.Receiver")' "$receiver"
 grep -q 'another receiver.exe is already running; close it first' "$receiver"
 awk '/ERROR_ALREADY_EXISTS/ { seen = 1 } /WSAStartup\(MAKEWORD/ { exit !seen }' "$receiver"
+# A receiver started as administrator makes a mutex a normal-user process may
+# not open: CreateMutexW then returns NULL with ERROR_ACCESS_DENIED, which also
+# means another receiver is running.
+grep -q 'singleInstance == nullptr && mutexError == ERROR_ACCESS_DENIED' "$receiver"
