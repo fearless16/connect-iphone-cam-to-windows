@@ -32,6 +32,7 @@
 #include "gpu_frame_publisher.h"
 #include "hevc_access_unit.h"
 #include "obs_output.h"
+#include "read_deadline.h"
 #include "receiver_log.h"
 #include "stream_timing.h"
 #include "transport_failover.h"
@@ -323,6 +324,11 @@ static SOCKET connect_to_device(const char* host, bool directTcp) {
 // yet) must not be treated like a stalled mid-packet transfer.
 static constexpr long kHeaderIdleTimeoutMs = 15'000;
 static constexpr long kPayloadTimeoutMs = 5'000;
+// A payload read ends after its timeout without a byte (above, or the failover
+// stall timeout below), not after that much time in total. A 1-2 MB 4K
+// keyframe over Wi-Fi can take longer than 2 s in all while it keeps arriving.
+// This cap still ends a frame that only trickles in.
+static constexpr long kPayloadCapMs = 10'000;
 // With a standby transport (default mode) a silent link costs live video, and
 // reconnecting to a phone that is merely idle costs nothing. The phone sends a
 // frame every 17-33 ms while it streams.
@@ -331,11 +337,21 @@ static constexpr long kFailoverStallTimeoutMs = 2'000;
 // Longest single select(); keeps Ctrl+C responsive without busy-waiting.
 static constexpr long kWaitSliceMs = 250;
 
-// Blocking read-until-full with a deadline and a stop check.
-static bool read_exact(SOCKET fd, uint8_t *buf, size_t n, const char *part, long timeoutMs,
-                       bool* timedOut = nullptr) {
+static int64_t steady_now_ms() {
+    return static_cast<int64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+
+// A deadline that ends a read after idleMs without a byte, or capMs in total.
+static read_deadline::ReadDeadline read_deadline_ms(long idleMs, long capMs) {
+    return read_deadline::ReadDeadline(steady_now_ms(), idleMs, capMs);
+}
+
+// Blocking read-until-full with a deadline and a stop check. Every recv that
+// returns bytes extends the deadline (read_deadline.h).
+static bool read_exact(SOCKET fd, uint8_t *buf, size_t n, const char *part,
+                       read_deadline::ReadDeadline deadline, bool* timedOut = nullptr) {
     size_t got = 0;
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
     while (got < n) {
         if (g_stopRequested.load()) return false;
         // Wait before each read instead of imposing a short receive timeout
@@ -343,14 +359,13 @@ static bool read_exact(SOCKET fd, uint8_t *buf, size_t n, const char *part, long
         // stall must not be treated as a broken iPhone connection.
         fd_set readable{};
         FD_SET(fd, &readable);
-        const auto now = std::chrono::steady_clock::now();
-        if (now >= deadline) {
+        const int64_t now = steady_now_ms();
+        if (deadline.Expired(now)) {
             log_line(stderr, "WARN: timed out waiting for %s\n", part);
             if (timedOut) *timedOut = true;
             return false;
         }
-        const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now);
-        const long sliceMs = std::min<long>(static_cast<long>(remaining.count()), kWaitSliceMs);
+        const long sliceMs = static_cast<long>(std::min<int64_t>(deadline.RemainingMs(now), kWaitSliceMs));
         timeval timeout{};
         timeout.tv_sec = sliceMs / 1'000;
         timeout.tv_usec = (sliceMs % 1'000) * 1'000;
@@ -378,6 +393,7 @@ static bool read_exact(SOCKET fd, uint8_t *buf, size_t n, const char *part, long
             return false;
         }
         got += static_cast<size_t>(r);
+        deadline.OnProgress(steady_now_ms());
     }
     return true;
 }
@@ -487,8 +503,8 @@ static SessionResult receive_session(SOCKET fd, ObsUdpRelay* relay, bool failove
     while (true) {
         const long headerTimeoutMs = !failover ? kHeaderIdleTimeoutMs
             : frames == 0 ? kFailoverFirstFrameTimeoutMs : kFailoverStallTimeoutMs;
-        if (!read_exact(fd, hdr.data(), STREAM_HEADER_SIZE, "stream header", headerTimeoutMs,
-                        &result.stalled)) break;
+        if (!read_exact(fd, hdr.data(), STREAM_HEADER_SIZE, "stream header",
+                        read_deadline_ms(headerTimeoutMs, headerTimeoutMs), &result.stalled)) break;
         stream_header_t h = {};
         if (!stream_header_read(hdr.data(), &h) || !stream_header_is_valid(&h)) {
             log_line(stderr, "ERROR: invalid stream header, stream desync\n");
@@ -499,8 +515,8 @@ static SessionResult receive_session(SOCKET fd, ObsUdpRelay* relay, bool failove
             // Not a frame: no packet, no relay, decoder, join gate or timing.
             // The reason byte is only for the phone's own logs today.
             uint8_t keepaliveReason = 0;
-            if (!read_exact(fd, &keepaliveReason, STREAM_KEEPALIVE_SIZE, "keepalive", payloadTimeoutMs,
-                            &result.stalled)) break;
+            if (!read_exact(fd, &keepaliveReason, STREAM_KEEPALIVE_SIZE, "keepalive",
+                            read_deadline_ms(payloadTimeoutMs, payloadTimeoutMs), &result.stalled)) break;
             ++keepalives;
             continue;
         }
@@ -514,7 +530,8 @@ static SessionResult receive_session(SOCKET fd, ObsUdpRelay* relay, bool failove
             log_line(stderr, "ERROR: av_new_packet failed for %u bytes\n", h.frame_size);
             break;
         }
-        if (!read_exact(fd, packet->data, h.frame_size, "video frame", payloadTimeoutMs, &result.stalled)) {
+        if (!read_exact(fd, packet->data, h.frame_size, "video frame",
+                        read_deadline_ms(payloadTimeoutMs, kPayloadCapMs), &result.stalled)) {
             av_packet_unref(packet);
             break;
         }
@@ -909,13 +926,14 @@ static void fetch_crash_report(std::string host, bool directTcp) {
     const SOCKET fd = connect_crash_port(host, directTcp);
     if (fd != INVALID_SOCKET) {
         uint8_t header[crash_report::kHeaderSize];
-        const bool gotHeader = read_exact(fd, header, sizeof(header), "crash report header", 5'000);
+        const bool gotHeader = read_exact(fd, header, sizeof(header), "crash report header",
+                                          read_deadline_ms(5'000, 5'000));
         const auto length = gotHeader ? crash_report::ParseHeader(header) : std::nullopt;
         if (gotHeader && !length) {
             log_line(stderr, "WARN: ignoring an invalid crash report header from the phone\n");
         } else if (length) {
             std::vector<uint8_t> payload(*length);
-            if (read_exact(fd, payload.data(), payload.size(), "crash report", 10'000)) {
+            if (read_exact(fd, payload.data(), payload.size(), "crash report", read_deadline_ms(10'000, 10'000))) {
                 const std::wstring directory = crash_report_directory();
                 CreateDirectoryW(directory.c_str(), nullptr);  // fine if it already exists
                 SYSTEMTIME now{};

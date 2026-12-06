@@ -50,6 +50,10 @@ if(BUILD_TESTING)
     target_include_directories(transport_failover_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     add_test(NAME transport_failover_test COMMAND transport_failover_test)
 
+    add_executable(read_deadline_test ../tests/read_deadline_test.cpp)
+    target_include_directories(read_deadline_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    add_test(NAME read_deadline_test COMMAND read_deadline_test)
+
     add_executable(gpu_control_mapping_test ../tests/gpu_control_mapping_test.cpp)
     target_include_directories(gpu_control_mapping_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_link_libraries(gpu_control_mapping_test PRIVATE advapi32)
@@ -71,7 +75,7 @@ if(BUILD_TESTING)
     foreach(test_target protocol_selftest relay_timestamp_clock_test relay_recovery_gate_test
             stream_timing_test wifi_discovery_test crash_report_test obs_tcp_flow_test
             obs_decoder_cap_test gpu_ring_reader_test gpu_ring_publish_gate_test
-            transport_failover_test gpu_control_mapping_test
+            transport_failover_test read_deadline_test gpu_control_mapping_test
             gpu_frame_transport_contract_test hevc_access_unit_test hevc_sps_test)
         target_compile_options(${test_target} PRIVATE $<IF:$<CXX_COMPILER_ID:MSVC>,/UNDEBUG,-UNDEBUG>)
     endforeach()

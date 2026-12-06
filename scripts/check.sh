@@ -99,6 +99,7 @@ cpp_test tests/obs_decoder_cap_test.cpp windows
 cpp_test tests/gpu_ring_reader_test.cpp windows
 cpp_test tests/gpu_ring_publish_gate_test.cpp windows
 cpp_test tests/transport_failover_test.cpp windows
+cpp_test tests/read_deadline_test.cpp windows
 # The GPU ring control block includes <windows.h>.
 case "$(uname -s)" in
   MINGW*|MSYS*|CYGWIN*) cpp_test tests/gpu_frame_transport_contract_test.cpp windows ;;
@@ -142,7 +143,7 @@ case "$(uname -s)" in
   MINGW*|MSYS*|CYGWIN*)
     exe="${RECEIVER_EXE:-build/windows-binaries/receiver.exe}"
     if [ -f "$exe" ]; then
-      run "receiver e2e" sh tests/receiver_e2e_test.sh "$exe" "steady midgop disconnect stall stall_timeout keepalive_gap garbage oversize burst obs_restart tcp_steady tcp_paused tcp_reconnect crash_report drift soak"
+      run "receiver e2e" sh tests/receiver_e2e_test.sh "$exe" "steady midgop disconnect stall stall_timeout keepalive_gap slow_idr garbage oversize burst obs_restart tcp_steady tcp_paused tcp_reconnect crash_report drift soak"
     else
       skip "tests/receiver_e2e_test.sh" "receiver.exe not built (sh scripts/build_receiver_msys2.sh)"
     fi ;;

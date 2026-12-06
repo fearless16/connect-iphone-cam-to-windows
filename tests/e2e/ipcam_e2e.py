@@ -833,6 +833,43 @@ def stall_timeout_check(ctx, summary):
     check(gap < 10.0, "relaying resumed within 10 s of the stall start", "%.3f s" % gap)
 
 
+# slow_idr: a 2 MB keyframe arrives in 64 KiB pieces over 7 s (L0.3). That is
+# longer in all than the 5 s payload timeout, but the link is never idle for
+# more than about 0.25 s, so the read must not time out.
+SLOW_IDR_PAD_BYTES = 2 * 1024 * 1024
+SLOW_IDR_PIECE_BYTES = 64 * 1024
+SLOW_IDR_SECONDS = 7.0
+
+
+def slow_idr_session(ph, conn, k):
+    index = ph.next_join(ph.stream(conn, k, start=0, seconds=1.5))
+    unit = ph.units[index % len(ph.units)]
+    data = unit.data + filler_nal(SLOW_IDR_PAD_BYTES)
+    packet = ph.header(len(data)) + data
+    pieces = [packet[i:i + SLOW_IDR_PIECE_BYTES] for i in range(0, len(packet), SLOW_IDR_PIECE_BYTES)]
+    ph.event("slow_start", k)
+    for piece in pieces:
+        if ph.stop_event.is_set():
+            return
+        conn.sendall(piece)
+        ph.idle(SLOW_IDR_SECONDS / len(pieces))
+    with ph.lock:
+        ph.sends.append((k, index, True, time.monotonic_ns()))
+    ph.event("slow_end", k)
+    ph.stream(conn, k, start=index + 1)
+
+
+def slow_idr_check(ctx, summary):
+    common_checks(ctx, summary)
+    phone = ctx["phone"]
+    check("timed out" not in ctx["log"], "no read timed out while the keyframe kept arriving")
+    start, end = phone.events_named("slow_start"), phone.events_named("slow_end")
+    check(start and end, "the slow keyframe was sent")
+    summary["slow_keyframe_s"] = round((end[0][1] - start[0][1]) / 1e9, 3)
+    check(len(phone.events_named("accept")) == 1, "the session continued (no reconnect)")
+    check(first_pes_after(ctx["ts"]["pes"], end[0][1]) is not None, "relaying continued after the slow keyframe")
+
+
 # garbage / oversize: one invalid header, then a good session.
 def invalid_header_session(oversize):
     def session(ph, conn, k):
@@ -1215,6 +1252,7 @@ SCENARIOS = {  # name: (seconds or None for --duration, session factory, checks[
     "stall": (7.0, lambda a: stall_session, stall_check),
     "stall_timeout": (14.0, lambda a: stall_timeout_session, stall_timeout_check),
     "keepalive_gap": (11.0, lambda a: keepalive_gap_session, keepalive_gap_check),
+    "slow_idr": (13.0, lambda a: slow_idr_session, slow_idr_check),
     "garbage": (4.0, lambda a: invalid_header_session(False), invalid_header_check),
     "oversize": (4.0, lambda a: invalid_header_session(True), invalid_header_check),
     "burst": (4.0, lambda a: burst_session, burst_check),

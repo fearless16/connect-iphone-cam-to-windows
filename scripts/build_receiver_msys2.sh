@@ -84,6 +84,11 @@ g++ -std=c++20 -O2 \
 ./build/transport_failover_test.exe
 g++ -std=c++20 -O2 \
   -I"$root/windows" \
+  "$root/tests/read_deadline_test.cpp" \
+  -o build/read_deadline_test.exe
+./build/read_deadline_test.exe
+g++ -std=c++20 -O2 \
+  -I"$root/windows" \
   "$root/tests/gpu_control_mapping_test.cpp" \
   -o build/gpu_control_mapping_test.exe
 ./build/gpu_control_mapping_test.exe

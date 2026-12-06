@@ -263,6 +263,11 @@ jobs:
           ./transport_failover_test.exe
           g++ -std=c++20 -O2 \
             -I"${{ github.workspace }}/windows" \
+            "${{ github.workspace }}/tests/read_deadline_test.cpp" \
+            -o read_deadline_test.exe
+          ./read_deadline_test.exe
+          g++ -std=c++20 -O2 \
+            -I"${{ github.workspace }}/windows" \
             "${{ github.workspace }}/tests/gpu_control_mapping_test.cpp" \
             -o gpu_control_mapping_test.exe
           ./gpu_control_mapping_test.exe
@@ -293,7 +298,7 @@ jobs:
       - name: Receiver end-to-end tests (fake iPhone -> receiver.exe -> UDP sink)
         run: |
           cd "${{ github.workspace }}"
-          sh tests/receiver_e2e_test.sh "$PWD/windows-binaries/receiver.exe" "steady midgop disconnect stall stall_timeout keepalive_gap garbage oversize burst obs_restart tcp_steady tcp_paused tcp_reconnect crash_report drift soak"
+          sh tests/receiver_e2e_test.sh "$PWD/windows-binaries/receiver.exe" "steady midgop disconnect stall stall_timeout keepalive_gap slow_idr garbage oversize burst obs_restart tcp_steady tcp_paused tcp_reconnect crash_report drift soak"
 
       - uses: actions/upload-artifact@v7
         with:

@@ -138,8 +138,17 @@ grep -q 'kFailoverFirstFrameTimeoutMs = 4' "$receiver"
 grep -q 'kFailoverStallTimeoutMs = 2' "$receiver"
 grep -q 'const long headerTimeoutMs = !failover ? kHeaderIdleTimeoutMs' "$receiver"
 grep -q 'const long payloadTimeoutMs = failover ? kFailoverStallTimeoutMs : kPayloadTimeoutMs;' "$receiver"
-grep -q 'read_exact(fd, hdr.data(), STREAM_HEADER_SIZE, "stream header", headerTimeoutMs,' "$receiver"
-grep -q 'read_exact(fd, packet->data, h.frame_size, "video frame", payloadTimeoutMs, &result.stalled)' "$receiver"
+# L0.3: a read ends after its timeout without a byte, not after that much time
+# in all, so a large keyframe that keeps arriving is not a stalled link. The
+# header wait keeps a fixed limit (idle == cap); a payload is capped at 10 s.
+grep -q '#include "read_deadline.h"' "$receiver"
+grep -q 'read_deadline::ReadDeadline deadline, bool\* timedOut = nullptr' "$receiver"
+grep -q 'deadline.OnProgress(steady_now_ms());' "$receiver"
+grep -q 'kPayloadCapMs = 10' "$receiver"
+grep -q 'read_exact(fd, hdr.data(), STREAM_HEADER_SIZE, "stream header",' "$receiver"
+grep -q 'read_deadline_ms(headerTimeoutMs, headerTimeoutMs), &result.stalled)' "$receiver"
+grep -q 'read_exact(fd, packet->data, h.frame_size, "video frame",' "$receiver"
+grep -q 'read_deadline_ms(payloadTimeoutMs, kPayloadCapMs), &result.stalled)' "$receiver"
 # The GPU ring must come back after a reconnect while OBS holds the mapping.
 publisher="$(dirname "$receiver")/gpu_frame_publisher.cpp"
 grep -q 'OpenOrCreateControlMapping' "$publisher"
