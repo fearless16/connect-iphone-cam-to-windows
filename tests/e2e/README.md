@@ -34,6 +34,7 @@ Each run prints `E2E_SUMMARY {json}` and `E2E PASS|FAIL <scenario>`, and keeps
 | `disconnect` | closes after 2 s, then a new session from an IDR | reconnect gap below the limit; session 2 starts at a join point; CC continuous |
 | `stall` | 3 s silence between frames | no reconnect; relaying resumes |
 | `stall_timeout` | stops in the middle of a frame | payload timeout logged; reconnect; relaying resumes within 10 s |
+| `slow_idr` | sends one 2 MB keyframe in 64 KiB pieces over 7 s (longer in all than the 5 s payload timeout, never idle for long) | no `timed out` line; no reconnect; relaying continues after the keyframe |
 | `garbage` | a header with a bad magic | `invalid stream header`; session dropped; next session relays |
 | `oversize` | a header with `frame_size` = 16 MiB + 1 | session dropped without reading a payload; next session relays |
 | `burst` | 300 ms pause, then 18 queued frames at once | every frame relayed; PTS never behind arrival, and back within 5 ms of its pre-pause offset (G5) |
