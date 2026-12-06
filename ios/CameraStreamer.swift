@@ -352,6 +352,10 @@ final class CameraStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
                 self.recordSuccessfulSend(at: sentAt)
             }
         }
+        sender.onDiscontinuityEnded = { [weak self] seconds, reason in
+            // One line per switch: DC-L reads these numbers from the device log.
+            self?.report("Switch live after \(Int((seconds * 1000).rounded())) ms (\(reason))")
+        }
         sender.onWiFiAddress = { [weak self] address in
             self?.sessionQueue.async { [weak self] in
                 guard let self, self.isConfigured, !self.stopped else { return }
