@@ -145,7 +145,12 @@ with this source, against about 200 ms with the UDP Media Source.
 
 Requirements:
 
-- The phone must send **4K60** (3840x2160). The source accepts nothing else.
+- The phone may send any preset (720p, 1080p or 4K) in either orientation.
+  When it switches, the receiver sets the ring up again at the new size and
+  the source follows it after a short blank (the log says `GPU ring follows
+  the stream to ...`). The source keeps the name "iPhone 4K60 (GPU)".
+- An OBS plugin from before this change does not see a new receiver's ring
+  (the ring layout is now v2): update the plugin and the receiver together.
 - OBS must render with **Direct3D 11** (the Windows default) on the **same
   GPU** the receiver decodes on.
 - Run OBS and `receiver.exe` the same way: both normally, or both as

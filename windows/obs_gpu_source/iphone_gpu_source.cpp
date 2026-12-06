@@ -4,7 +4,7 @@
 //
 //   receiver.exe --gpu-ring   D3D11VA decode -> 4 shared NV12 textures
 //                             (keyed mutex) + control block
-//                             Local\IPhoneCameraStream.GpuFrames.v1
+//                             Local\IPhoneCameraStream.GpuFrames.v2
 //   this plugin (in OBS)      each OBS frame: take the newest ready texture,
 //                             CopyResource into an OBS NV12 texture, draw it
 //                             with a BT.709 limited-range NV12 -> RGB shader
@@ -45,8 +45,10 @@ namespace {
 namespace transport = iphone_camera::gpu_transport;
 using Microsoft::WRL::ComPtr;
 
-constexpr uint32_t kWidth = 3840;
-constexpr uint32_t kHeight = 2160;
+// The size OBS sees before the first ring is attached. After that the source
+// is the size of the ring, which follows the phone's preset and orientation.
+constexpr uint32_t kDefaultWidth = 3840;
+constexpr uint32_t kDefaultHeight = 2160;
 // Re-try opening the ring at most this often while no receiver is running.
 constexpr uint32_t kAttachRetryTicks = 30;
 
@@ -116,6 +118,8 @@ struct GpuSource {
     ComPtr<ID3D11Device1> device;
     ComPtr<ID3D11DeviceContext> context;
     ID3D11Texture2D* target = nullptr;  // owned by tex_y
+    uint32_t width = kDefaultWidth;      // size of tex_y/tex_uv once created
+    uint32_t height = kDefaultHeight;
 
     // Producer attachment.
     HANDLE mapping = nullptr;
@@ -214,6 +218,29 @@ void RefuseOnce(GpuSource& s, const gpu_ring::ProducerSession& published, const 
          why, static_cast<unsigned long>(code), kind == Refusal::Retry ? "; retrying" : "");
 }
 
+// Makes tex_y/tex_uv the ring's size. A size change drops the shown picture:
+// CopyResource needs the same size, so it waits for the new ring's first frame.
+bool EnsureTarget(GpuSource& s, uint32_t width, uint32_t height) {
+    if (s.tex_y && s.width == width && s.height == height) return true;
+    s.target = nullptr;
+    s.have_frame = false;
+    if (s.tex_y) gs_texture_destroy(s.tex_y);
+    if (s.tex_uv) gs_texture_destroy(s.tex_uv);
+    s.tex_y = nullptr;
+    s.tex_uv = nullptr;
+    if (!gs_texture_create_nv12(&s.tex_y, &s.tex_uv, width, height, 0)) return false;
+    // Both planes must be views of one NV12 resource, or CopyResource from
+    // the ring texture is invalid.
+    s.target = static_cast<ID3D11Texture2D*>(gs_texture_get_obj(s.tex_y));
+    if (!s.target || s.target != gs_texture_get_obj(s.tex_uv)) {
+        s.target = nullptr;
+        return false;
+    }
+    s.width = width;
+    s.height = height;
+    return true;
+}
+
 // Opens the producer's four textures on OBS's device. Leaves s detached on any
 // failure; the next tick retries.
 void Attach(GpuSource& s, const gpu_ring::ProducerSession& published) {
@@ -259,9 +286,9 @@ void Attach(GpuSource& s, const gpu_ring::ProducerSession& published) {
         }
         D3D11_TEXTURE2D_DESC desc{};
         s.slots[i]->GetDesc(&desc);
-        if (desc.Width != kWidth || desc.Height != kHeight || desc.Format != DXGI_FORMAT_NV12 ||
+        if (desc.Width != block.width || desc.Height != block.height || desc.Format != DXGI_FORMAT_NV12 ||
             desc.MipLevels != 1 || desc.ArraySize != 1) {
-            RefuseOnce(s, published, "ring texture is not 3840x2160 NV12", 0, Refusal::ForGood);
+            RefuseOnce(s, published, "ring texture is not the ring's size in NV12", 0, Refusal::ForGood);
             DropSlots(s);
             return;
         }
@@ -281,9 +308,17 @@ void Attach(GpuSource& s, const gpu_ring::ProducerSession& published) {
         DropSlots(s);
         return;
     }
+    // A ring of another size (the phone changed preset or orientation) cannot
+    // be copied into the old picture: show nothing until its first frame.
+    const bool resized = s.width != block.width || s.height != block.height;
+    if (!EnsureTarget(s, block.width, block.height)) {
+        RefuseOnce(s, published, "OBS cannot create an NV12 texture of the ring's size", 0);
+        DropSlots(s);
+        return;
+    }
     s.session = published;
     s.attached = true;
-    s.have_frame = keep_picture;
+    s.have_frame = keep_picture && !resized;
     s.refused = {};
     // Frames already in the ring may be from long before OBS attached: hand
     // them back unshown and start with the next one the receiver publishes.
@@ -353,7 +388,7 @@ void Update(GpuSource& s) {
             ++s.acquire_misses;  // still ready: retried next OBS frame
             continue;
         }
-        if (static_cast<int>(i) == plan.newest_slot) {
+        if (static_cast<int>(i) == plan.newest_slot && s.target) {
             s.context->CopyResource(s.target, s.slots[i].Get());
             s.have_frame = true;
             s.last_shown = sequences[i];
@@ -395,15 +430,10 @@ bool InitGraphics(GpuSource& s) {
         return false;
     }
     s.device->GetImmediateContext(s.context.GetAddressOf());
-    if (!gs_nv12_available() || !gs_texture_create_nv12(&s.tex_y, &s.tex_uv, kWidth, kHeight, 0)) {
-        blog(LOG_WARNING, "[iphone-gpu-source] OBS cannot create an NV12 texture on this GPU");
-        return false;
-    }
-    // Both planes must be views of one NV12 resource, or CopyResource from
-    // the ring texture is invalid.
-    s.target = static_cast<ID3D11Texture2D*>(gs_texture_get_obj(s.tex_y));
-    if (!s.target || s.target != gs_texture_get_obj(s.tex_uv)) {
-        blog(LOG_WARNING, "[iphone-gpu-source] OBS NV12 texture is not a single resource");
+    // The NV12 textures are made at the ring's size when the source attaches
+    // (EnsureTarget); check now that this GPU can make one at all.
+    if (!gs_nv12_available() || !EnsureTarget(s, kDefaultWidth, kDefaultHeight)) {
+        blog(LOG_WARNING, "[iphone-gpu-source] OBS cannot create a single-resource NV12 texture on this GPU");
         return false;
     }
     char* error = nullptr;
@@ -438,8 +468,8 @@ void* Create(obs_data_t*, obs_source_t* source) {
     return s;
 }
 
-uint32_t GetWidth(void*) { return kWidth; }
-uint32_t GetHeight(void*) { return kHeight; }
+uint32_t GetWidth(void* data) { return data ? static_cast<GpuSource*>(data)->width : kDefaultWidth; }
+uint32_t GetHeight(void* data) { return data ? static_cast<GpuSource*>(data)->height : kDefaultHeight; }
 
 // video_tick runs once per OBS frame on the graphics thread, before anything
 // renders, and also while the source is hidden, so the ring keeps draining.
@@ -463,7 +493,7 @@ void Render(void* data, gs_effect_t*) {
     gs_effect_set_val(gs_effect_get_param_by_name(s->effect, "color_range_max"), s->range_max,
                       sizeof(s->range_max));
     while (gs_effect_loop(s->effect, "Draw")) {
-        gs_draw_sprite(s->tex_y, 0, kWidth, kHeight);
+        gs_draw_sprite(s->tex_y, 0, s->width, s->height);
     }
 }
 

@@ -14,7 +14,7 @@ struct AVFrame;
 enum class GpuPublishResult {
     Published,  // the frame is in the ring for the OBS GPU source
     RingFull,   // OBS still holds the next slot; the frame is dropped (ringDrop)
-    Skipped,    // not 3840x2160, or waiting to retry after a failure
+    Skipped,    // not a ring size, or waiting to retry after a failure
     Failed,     // the ring failed (already logged); it was taken down and is retried later
 };
 

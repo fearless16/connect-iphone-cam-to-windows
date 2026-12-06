@@ -1,23 +1,31 @@
 #pragma once
 
 // Producer-side rules for receiver.exe --gpu-ring: which decoded frames go into
-// the shared GPU ring, when to take the ring down, and when to try setting it
-// up again after a failure. C++ standard headers only; tested by
-// tests/gpu_ring_publish_gate_test.cpp. GpuFramePublisher does the D3D11 work.
+// the shared GPU ring, when to set it up again at a new size, when to take it
+// down, and when to try again after a failure. C++ standard headers only;
+// tested by tests/gpu_ring_publish_gate_test.cpp. GpuFramePublisher does the
+// D3D11 work.
 //
-// The ring textures are 3840x2160 NV12, and the OBS GPU source accepts nothing
-// else. The phone can switch to Portrait (2160x3840) or a lower preset in the
-// middle of a connection. Copying such a frame into a 4K slot puts a small
-// picture in the corner (lower presets) or is an invalid out-of-bounds copy
-// (Portrait). So while frames are not 3840x2160 the ring is taken down, and the
-// OBS source shows nothing instead of a broken picture. It comes back on the
-// first 3840x2160 frame.
+// The ring textures are the size of the stream. The phone can switch preset
+// (720p, 1080p, 4K) or orientation in the middle of a connection, so when a
+// live ring sees a frame of another listed size it is set up again at that
+// size, and the OBS GPU source follows it. A frame of any other size never
+// goes in a slot: copying it would put a small picture in the corner or be an
+// invalid out-of-bounds copy. The ring is taken down instead, and comes back
+// on the first frame of a listed size.
 #include <cstdint>
 
 namespace gpu_ring {
 
-inline constexpr int kRingWidth = 3840;
-inline constexpr int kRingHeight = 2160;
+// The stream preset sizes, landscape or portrait. Kept equal to
+// gpu_transport::is_ring_size (tests/gpu_frame_transport_contract_test.cpp).
+inline bool IsRingSize(int width, int height) noexcept {
+    const int long_side = width > height ? width : height;
+    const int short_side = width > height ? height : width;
+    return (long_side == 3840 && short_side == 2160) ||
+        (long_side == 1920 && short_side == 1080) ||
+        (long_side == 1280 && short_side == 720);
+}
 
 class PublishGate final {
 public:
@@ -27,6 +35,7 @@ public:
 
     enum class Step {
         Publish,           // set the ring up if needed, then publish the frame
+        Recreate,          // take the live ring down, set it up at this size, publish
         Skip,              // drop the frame; the ring stays as it is
         TearDownAndSkip,   // take the live ring down, then drop the frame
     };
@@ -34,7 +43,7 @@ public:
     // One decoded frame. `ring_live` is true while the ring is set up.
     Step OnFrame(int width, int height, bool ring_live) noexcept {
         report_unsupported_ = false;
-        if (width != kRingWidth || height != kRingHeight) {
+        if (!IsRingSize(width, height)) {
             report_unsupported_ = !unsupported_;
             unsupported_ = true;
             return ring_live ? Step::TearDownAndSkip : Step::Skip;
@@ -44,19 +53,26 @@ public:
             --retry_countdown_;
             return Step::Skip;
         }
-        return Step::Publish;
+        // A ring this gate never let a frame into has a size it cannot know.
+        const bool resized = ring_live && ring_width_ != 0 &&
+            (width != ring_width_ || height != ring_height_);
+        ring_width_ = width;
+        ring_height_ = height;
+        return resized ? Step::Recreate : Step::Publish;
     }
 
-    // True for the first frame of a run of frames that are not 3840x2160: the
+    // True for the first frame of a run of frames of an unlisted size: the
     // caller logs it once, not once per frame.
     bool ReportUnsupported() const noexcept { return report_unsupported_; }
 
     // Setting up or using the ring failed and the caller took it down: wait
-    // kRetryFrames 3840x2160 frames before the next attempt.
+    // kRetryFrames listed-size frames before the next attempt.
     void OnFailure() noexcept { retry_countdown_ = kRetryFrames; }
 
 private:
     uint32_t retry_countdown_ = 0;
+    int ring_width_ = 0;   // size of the last frame let through
+    int ring_height_ = 0;
     bool unsupported_ = false;
     bool report_unsupported_ = false;
 };

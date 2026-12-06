@@ -153,6 +153,10 @@ grep -q 'read_deadline_ms(payloadTimeoutMs, kPayloadCapMs), &result.stalled)' "$
 publisher="$(dirname "$receiver")/gpu_frame_publisher.cpp"
 grep -q 'OpenOrCreateControlMapping' "$publisher"
 forbid -q 'CreateFileMappingW' "$publisher"
+# LS-1: the GPU ring follows the stream size; a size change sets it up again.
+grep -q 'case gpu_ring::PublishGate::Step::Recreate:' "$publisher"
+grep -q 'gpu_ring::IsRingSize(frame->width, frame->height)' "$publisher"
+forbid -q 'frame->width != 3840' "$publisher"
 # The wire accepts H264 in the header, but this receiver only relays HEVC.
 grep -q 'h.codec != STREAM_CODEC_HEVC' "$receiver"
 grep -q 'unsupported stream codec' "$receiver"
