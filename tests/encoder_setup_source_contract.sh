@@ -179,6 +179,35 @@ if printf '%s\n' "$set_preset_body" | grep -q 'restartListening'; then
   echo "setPreset must not restart the listener" >&2
   exit 1
 fi
+# L1.3 (LS-10): one encoder per switch. On the success path the encoder is
+# invalidated and the sender waits for a join point before the new format is
+# committed, so no frame of the new size meets the old encoder. The failure
+# path (after the commit, inside "guard applied") keeps its order.
+switch_order_ok() {
+  printf '%s\n' "$1" | awk -v first="$2" '
+    index($0, first) && !seen_first { seen_first = 1 }
+    seen_first && /invalidateEncoder\(reason: nil\)/ && !commit { inval = 1 }
+    seen_first && /resetForDiscontinuity\(/ && !commit { reset = 1 }
+    seen_first && /self\.session\.commitConfiguration\(\)/ { commit = 1 }
+    /guard applied else/ { in_guard = 1 }
+    in_guard && /^            }$/ { in_guard = 0; next }
+    commit && !in_guard && /invalidateEncoder\(|resetForDiscontinuity\(/ { late = 1 }
+    END { exit !(inval && reset && commit && !late) }
+  '
+}
+switch_order_ok "$set_preset_body" 'if applied {' || {
+  echo "setPreset must invalidate the encoder and reset the sender before commitConfiguration" >&2
+  exit 1
+}
+set_orientation_body=$(tr -d '\r' < "$source" | awk '
+  /func setOutputOrientation\(/ { in_f = 1 }
+  in_f { print }
+  in_f && /^    }$/ { exit }
+')
+switch_order_ok "$set_orientation_body" 'let applied = self.applyOutputOrientation' || {
+  echo "setOutputOrientation must invalidate the encoder and reset the sender before commitConfiguration" >&2
+  exit 1
+}
 # T5.4: the bit rate follows the transport the PC connected over.
 grep -q 'sender.onClientTransport' "$source"
 grep -q 'DataRateLimits, value: rateLimit' "$source"
