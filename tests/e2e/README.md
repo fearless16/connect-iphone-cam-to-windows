@@ -58,3 +58,7 @@ not IDRs, after the first keyframe):
 ```sh
 ffmpeg -f lavfi -i testsrc2=size=640x360:rate=60 -t 4 -pix_fmt yuv420p -c:v libx265 -preset fast -x265-params "keyint=60:min-keyint=60:bframes=0:scenecut=0:open-gop=0:repeat-headers=1:aud=1:log-level=error" -f hevc tests/e2e/fixtures/testsrc_360p60_k60.h265
 ```
+
+`fixtures/testsrc_180p60_k60.h265` is the same clip at 320x180. `size_switch`
+plays it after the 360p one, like the phone after a quality change. Regenerate it
+with the same command, `size=320x180` and the `180p60` file name.
