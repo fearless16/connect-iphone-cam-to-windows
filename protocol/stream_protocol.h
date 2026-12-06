@@ -7,8 +7,9 @@
 extern "C" {
 #endif
 
-/* Wire protocol: one Annex-B encoded frame per packet.
- * All multi-byte integers are little-endian. No JSON, no protobuf. */
+/* Wire protocol: one Annex-B encoded frame per packet, or a keepalive whose
+ * body is one reason byte. All multi-byte integers are little-endian.
+ * No JSON, no protobuf. */
 
 #define STREAM_MAGIC       0x4950434DUL  /* ASCII "IPCM" */
 #define STREAM_MAGIC_SIZE  4
@@ -19,8 +20,17 @@ extern "C" {
 
 typedef enum {
     STREAM_CODEC_HEVC = 0,
-    STREAM_CODEC_H264 = 1
+    STREAM_CODEC_H264 = 1,
+    /* No video: the phone's link is alive but it has no frame to send (a
+     * preset or orientation switch, camera recovery). Not a frame: it never
+     * reaches the relay, the decoder or the join gate. */
+    STREAM_CODEC_KEEPALIVE = 0x7F
 } stream_codec_t;
+
+/* A keepalive's body: one byte, the reason it has no frame. */
+#define STREAM_KEEPALIVE_SIZE          1U
+#define STREAM_KEEPALIVE_IDLE          0  /* nothing to send */
+#define STREAM_KEEPALIVE_RECONFIGURING 1  /* waiting for the next key frame */
 
 /* Packed header written before every frame's encoded bytes. */
 #if defined(_MSC_VER)
@@ -107,8 +117,15 @@ static inline int stream_header_read(const uint8_t *buf, stream_header_t *out)
     return 1;
 }
 
+static inline int stream_header_is_keepalive(const stream_header_t *header)
+{
+    return header->codec == STREAM_CODEC_KEEPALIVE;
+}
+
 static inline int stream_header_is_valid(const stream_header_t *header)
 {
+    if (stream_header_is_keepalive(header))
+        return header->frame_size == STREAM_KEEPALIVE_SIZE;
     return (header->codec == STREAM_CODEC_HEVC || header->codec == STREAM_CODEC_H264)
         && header->frame_size > 0
         && header->frame_size <= STREAM_MAX_FRAME_SIZE;
