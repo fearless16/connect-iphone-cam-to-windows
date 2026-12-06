@@ -1,17 +1,27 @@
 import Foundation
 
 /// Mirrors `stream_protocol.h`. Keep both files in sync by hand.
-/// Wire format: one Annex-B encoded frame per packet, little-endian.
+/// Wire format: one Annex-B encoded frame per packet, or a keepalive whose
+/// body is one reason byte; little-endian.
 
 enum StreamCodec: UInt8 {
     case hevc = 0
     case h264 = 1
+    /// No video: the link is alive but there is no frame to send.
+    case keepalive = 0x7F
+}
+
+/// A keepalive's one body byte (STREAM_KEEPALIVE_* in stream_protocol.h).
+enum StreamKeepaliveReason: UInt8 {
+    case idle = 0
+    case reconfiguring = 1
 }
 
 struct StreamHeader {
     static let magic: UInt32 = 0x4950434D // "IPCM"
     static let maxFrameSize = 16 * 1024 * 1024 // STREAM_MAX_FRAME_SIZE in stream_protocol.h
     static let size = 21                  // magic(4)+frame(4)+ts(8)+codec(1)+size(4)
+    static let keepaliveSize = 1          // STREAM_KEEPALIVE_SIZE in stream_protocol.h
 
     let magic: UInt32
     let frameNumber: UInt32
