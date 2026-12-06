@@ -120,3 +120,9 @@ grep -q 'streamer.onAdvice' "$view_controller"
 set_preset_uses=$(grep -c 'setPreset(' "$streamer")
 [ "$set_preset_uses" -eq 1 ]
 grep -q 'streamer.onPresetAvailability' "$view_controller"
+# L0.1: the phone reports how long a media switch kept the PC without video,
+# from resetForDiscontinuity to the send of the first keyframe after it.
+grep -q 'var onDiscontinuityEnded' "$sender"
+grep -q 'discontinuityStart' "$sender"
+grep -q 'sender.onDiscontinuityEnded' "$streamer"
+grep -q 'Switch live after' "$streamer"
