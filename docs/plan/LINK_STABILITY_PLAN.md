@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | ACTIVE (gates G16–G18 approved 2026-12-06; no code changed yet) |
+| Status | ACTIVE (gates G16–G18 approved 2026-12-06; L0.x, L1.1, L1.3, L1.4, L2.2, L2.5 on main) |
 | Created | 2026-12-06 |
 | Baseline | `main` at `95ba117` (refactor plan done) |
 | Owner | repo owner (human). Approves gates, merges branches, runs device checks |
@@ -392,21 +392,21 @@ Status values: `TODO`, `IN-PROGRESS`, `DONE-PENDING-MERGE`, `DONE`, `BLOCKED`, `
 
 | Task | Branch | Model | Depends on | Gate | Status | Date | Notes |
 |---|---|---|---|---|---|---|---|
-| L0.1 | diag/ios-switch-timing | H | — | — | TODO | | |
-| L0.2 | fix/receiver-single-instance | H | — | — | TODO | | |
-| L0.3 | fix/receiver-payload-progress | S | — | — | TODO | | |
-| L0.4 | docs/preset-switch-workarounds | H | — | — | DONE-PENDING-MERGE | 2026-12-06 | In the planning change (section 9) |
-| L0.5 | test/e2e-size-switch | S | — | — | TODO | | |
-| L1.1 | feat/wire-keepalive | O | L0.1 | G16 | TODO | | |
+| L0.1 | diag/ios-switch-timing | H | — | — | DONE | 2026-12-06 | On main (b41bd93) |
+| L0.2 | fix/receiver-single-instance | H | — | — | DONE | 2026-12-06 | On main (b41bd93) |
+| L0.3 | fix/receiver-payload-progress | S | — | — | DONE | 2026-12-06 | On main (b41bd93) |
+| L0.4 | docs/preset-switch-workarounds | H | — | — | DONE | 2026-12-06 | In the planning change (section 9), on main |
+| L0.5 | test/e2e-size-switch | S | — | — | DONE | 2026-12-06 | On main (b41bd93) |
+| L1.1 | feat/wire-keepalive | O | L0.1 | G16 | DONE | 2026-12-06 | On main (0c15e02) |
 | L1.2 | fix/receiver-link-liveness | S | L1.1, L0.3 | G16 | TODO | | |
 | L1.A | fix/receiver-stall-tolerance | S | L0.1 | Alt G16 | SKIPPED | 2026-12-06 | G16 approved |
-| L1.3 | fix/ios-preset-switch-order | H | — | — | TODO | | |
-| L1.4 | feat/gpu-ring-any-size | O | — | G17 | TODO | | |
+| L1.3 | fix/ios-preset-switch-order | H | — | — | DONE | 2026-12-06 | On main (b41bd93) |
+| L1.4 | feat/gpu-ring-any-size | O | — | G17 | DONE | 2026-12-06 | On main (b41bd93) |
 | L2.1 | refactor/receiver-usb-watcher | S | L0.2 | — | TODO | | |
-| L2.2 | fix/ios-observe-pc-close | S | — | — | TODO | | |
+| L2.2 | fix/ios-observe-pc-close | S | — | — | DONE | 2026-12-06 | On main (b41bd93) |
 | L2.3 | feat/receiver-session-handoff | O | L1.2 or L1.A, L2.1 | — | TODO | | |
 | L2.4 | feat/receiver-usb-failback | S | L2.3 | G18 | TODO | | |
-| L2.5 | fix/receiver-standby-refresh | H | — | — | TODO | | |
+| L2.5 | fix/receiver-standby-refresh | H | — | — | DONE | 2026-12-06 | On main (b41bd93) |
 | L2.6 | feat/ios-standby-hint | H | — | — | TODO | | optional |
 | L3.1 | docs/link-stability | H | merged L tasks | — | TODO | | |
 | DC-L | (owner) | — | L1.x, L2.x | — | TODO | | |
@@ -420,3 +420,4 @@ Status values: `TODO`, `IN-PROGRESS`, `DONE-PENDING-MERGE`, `DONE`, `BLOCKED`, `
 |---|---|---|
 | 2026-12-06 | Plan created from a code review of `95ba117`: two causes for the 1080p drop (2 s stall in default mode + 60 s USB rest; 4K-only GPU ring), 13 ranked findings, gates G16–G18. L0.4 docs written in the same change (QUICKSTART known issue and workarounds) | Claude (Opus), at the owner's request |
 | 2026-12-06 | Owner approved G16 (keepalive packet), G17 (GPU ring any size) and G18 (fail-back to USB, on by default). L1.A SKIPPED | Claude (Opus), owner decision |
+| 2026-12-06 | Tracker: L0.1–L0.5, L1.1, L1.3, L1.4, L2.2 and L2.5 merged to main and marked DONE. LS-1 stays open until L1.2 | Claude (Opus) |
