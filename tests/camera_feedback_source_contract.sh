@@ -126,3 +126,7 @@ grep -q 'var onDiscontinuityEnded' "$sender"
 grep -q 'discontinuityStart' "$sender"
 grep -q 'sender.onDiscontinuityEnded' "$streamer"
 grep -q 'Switch live after' "$streamer"
+# The PC's silence starts at the last frame sent before the switch, not at the
+# reset, which runs only after the camera has been reconfigured.
+grep -q 'lastSendCompletedAt' "$sender"
+grep -q 'self.lastSendCompletedAt ?? ProcessInfo.processInfo.systemUptime' "$sender"
