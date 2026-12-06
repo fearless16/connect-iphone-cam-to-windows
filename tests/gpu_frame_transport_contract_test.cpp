@@ -1,3 +1,6 @@
+#include <cstdint>
+#include <initializer_list>
+
 #include "../windows/gpu_frame_transport.h"
 #include "../windows/gpu_ring_publish_gate.h"
 

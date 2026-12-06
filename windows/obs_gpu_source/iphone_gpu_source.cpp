@@ -4,7 +4,7 @@
 //
 //   receiver.exe --gpu-ring   D3D11VA decode -> 4 shared NV12 textures
 //                             (keyed mutex) + control block
-//                             Local\IPhoneCameraStream.GpuFrames.v1
+//                             Local\IPhoneCameraStream.GpuFrames.v2
 //   this plugin (in OBS)      each OBS frame: take the newest ready texture,
 //                             CopyResource into an OBS NV12 texture, draw it
 //                             with a BT.709 limited-range NV12 -> RGB shader

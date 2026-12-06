@@ -3,15 +3,18 @@
 // GPU-only hand-off between receiver.exe (--gpu-ring) and the OBS GPU source
 // (windows/obs_gpu_source/). No pixels belong in this mapping:
 // 4K NV12 at 60 fps is roughly 746 MB/s before any extra copies.
+//
+// Version 2: the ring follows the stream size (720p, 1080p or 4K, either
+// orientation). A new mapping name keeps a v1 reader from attaching to it.
 #include <cstdint>
 #include <windows.h>
 
 namespace iphone_camera::gpu_transport {
 
 inline constexpr wchar_t kControlMappingName[] =
-    L"Local\\IPhoneCameraStream.GpuFrames.v1";
+    L"Local\\IPhoneCameraStream.GpuFrames.v2";
 inline constexpr uint32_t kMagic = 0x46435049; // "IPCF", little-endian
-inline constexpr uint16_t kVersion = 1;
+inline constexpr uint16_t kVersion = 2;
 inline constexpr uint32_t kSlotCount = 4;
 
 // Producer and consumer must use a device created on this adapter LUID. The
@@ -49,10 +52,21 @@ struct ControlBlock {
 
 static_assert(sizeof(FrameSlot) == 48, "wire layout must stay stable");
 
+// The stream preset sizes, landscape or portrait. Kept equal to
+// gpu_ring::IsRingSize (tests/gpu_frame_transport_contract_test.cpp checks it).
+inline bool is_ring_size(uint32_t width, uint32_t height) noexcept {
+    const uint32_t long_side = width > height ? width : height;
+    const uint32_t short_side = width > height ? height : width;
+    return (long_side == 3840 && short_side == 2160) ||
+        (long_side == 1920 && short_side == 1080) ||
+        (long_side == 1280 && short_side == 720);
+}
+
 inline bool valid(const ControlBlock& block) noexcept {
     return block.magic == kMagic && block.version == kVersion &&
-        block.size == sizeof(ControlBlock) && block.width == 3840 &&
-        block.height == 2160 && block.frame_rate_numerator == 60 &&
+        block.size == sizeof(ControlBlock) &&
+        is_ring_size(block.width, block.height) &&
+        (block.frame_rate_numerator == 30 || block.frame_rate_numerator == 60) &&
         block.frame_rate_denominator == 1;
 }
 
