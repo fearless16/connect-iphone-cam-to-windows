@@ -216,6 +216,8 @@ may not deliver one at all if analytics sharing is off in iPhone Settings.
 | iOS asks "Allow accessory to connect?" | Allow it. |
 | Find the phone on Wi-Fi without typing its address | Plain `receiver.exe` falls back to Wi-Fi when no USB iPhone answers; `receiver.exe --wifi` uses Wi-Fi only. Wi-Fi mode must be on in the app. `--host` wins if both are given. |
 | Never try Wi-Fi | Run `receiver.exe --usb-only`. |
+| Changing the quality preset (for example 4K → 1080p) freezes OBS for about 3 s, or moves the stream to Wi-Fi | Known issue LS-1 (being fixed, [LINK_STABILITY_PLAN](plan/LINK_STABILITY_PLAN.md)). Plain `receiver.exe` ends a connection after 2 s without data, and the phone sends nothing while it switches the camera; USB is then rested for a minute. Until the fix: run `receiver.exe --usb-only` (waits 15 s, so a switch keeps the connection, but there is no Wi-Fi failover), or pick the preset before you go live. |
+| After a quality change the picture is small, in the top-left corner | Give the OBS source a bounding box: [OBS-SETUP.md](../OBS-SETUP.md) step 5. |
 | iPhone 4K60 (GPU) source stays black | Run `receiver.exe --gpu-ring` (not plain `receiver.exe`) and set the phone to 4K60 Landscape (any other size or Portrait leaves it black; the receiver prints one `WARN: --gpu-ring needs 3840x2160` line). The OBS log line starting `[iphone-gpu-source]` says why it cannot attach. |
 | Stop the receiver from limiting OBS's CPUs while OBS opens its decoder (TCP only, see OBS-SETUP.md) | Run `receiver.exe --obs-tcp --no-obs-thread-cap`. |
 | Connect to a specific phone address (Wi-Fi or tests) | Run `receiver.exe --host <ip>`. It connects straight to `<ip>:12345` and skips usbmux. |

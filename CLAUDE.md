@@ -28,6 +28,12 @@ task ID (for example `T1.2`), read that file's section 0 and your task section,
 and check the status tracker and gates before starting. Then follow the Mandatory
 workflow below.
 
+Link stability work (quality switches that drop the link, USB ⇄ Wi-Fi failover
+and fail-back) is planned in
+[`docs/plan/LINK_STABILITY_PLAN.md`](docs/plan/LINK_STABILITY_PLAN.md). Task IDs
+start with `L` (for example `L1.2`); its section 0 adds one-commit-per-sub-task
+rules to the ones above.
+
 ## Module map
 
 | Path | Owns | May depend on | Status |

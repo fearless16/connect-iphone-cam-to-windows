@@ -44,6 +44,14 @@ decode on the selected GPU. It does not use the Windows Camera Frame Server or
      prevent keyframe loss.
 4. Set the OBS canvas/output to 3840x2160 at 60 FPS when the final stream or
    recording is intended to remain 4K60.
+5. Make the source fill the canvas at every quality preset. The source size
+   follows the phone's preset (4K, 1080p, 720p). An OBS scene item keeps its
+   scale when its source changes size, so without a bounding box a switch from
+   4K to 1080p leaves a quarter-size picture in the top-left corner. Right-click
+   the source → **Transform** → **Edit Transform**, then set **Bounding Box
+   Type** to **Scale to inner bounds**, **Bounding Box Size** to the canvas size
+   (for example 3840 x 2160), and **Alignment in Bounding Box** to **Center**.
+   (Device check pending: [LINK_STABILITY_PLAN](docs/plan/LINK_STABILITY_PLAN.md) DC-L item 3.)
 
 The receiver reports `mode=OBS_UDP_HEVC`; OBS must show the Media Source as
 active. If the iPhone stream disconnects, the receiver reconnects and starts a
