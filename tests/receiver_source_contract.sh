@@ -160,3 +160,8 @@ grep -q 'HevcAccessUnitDimensions' "$obs_output"
 if grep -q 'codecpar->width = 3840' "$receiver" "$obs_output"; then echo "relay must use the SPS size" >&2; exit 1; fi
 # A dead Apple USB service must not hold the switch to Wi-Fi for about 5 s.
 grep -q 'usbmuxd_answers() ? usbmuxd_get_device_list' "$receiver"
+# L0.2: one receiver per PC. A second receiver.exe exits before it opens any
+# socket, instead of competing with the first for the phone and the OBS port.
+grep -q 'CreateMutexW(nullptr, FALSE, L"Local\\\\IPhoneCameraStream\.Receiver")' "$receiver"
+grep -q 'another receiver.exe is already running; close it first' "$receiver"
+awk '/ERROR_ALREADY_EXISTS/ { seen = 1 } /WSAStartup\(MAKEWORD/ { exit !seen }' "$receiver"
