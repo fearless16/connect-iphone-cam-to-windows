@@ -292,6 +292,17 @@ for i in 0..<15 {
 check(streamed.allSatisfy { $0.codec == 0 }, "C12 a streaming sender sent a keepalive: \(streamed.map { $0.codec })")
 close(c12)
 
+// C13 (L2.2, LS-8): the PC closes its socket while the sender is idle. The
+// sender notices within 500 ms from its receive loop, without sending a frame.
+guard let c13 = connectClient(deadline: 5) else { check(false, "C13 connect failed"); exit(1) }
+check(waitUntil(5) { connectedCount == expectedConnects + 7 }, "C13 onClientConnected")
+sender.send(frameNumber: 30_000, timestampUs: 1, codec: 0, isKeyframe: true, frame: payload("K", 1))
+check(readPacket(c13, timeout: 3)?.payload == payload("K", 1), "C13 initial keyframe")
+disconnects.removeAll()
+close(c13)
+check(waitUntil(0.5) { disconnects.contains("PC closed the connection") },
+      "C13 an idle sender did not notice the PC close within 500 ms: \(disconnects)")
+
 // C5: stop() refuses new connections.
 sender.stop()
 close(c2)
